@@ -1078,10 +1078,18 @@ OPCOES = (
     Opcao("audio_janela", "Ao tocar um áudio ou mensagem de voz", "Mídias",
           "sem",
           "Só tocar começa a tocar sem abrir janela: Enter de novo pausa e "
-          "continua, e Esc para. O player em janela tem avançar, voltar e "
-          "posição.",
+          "continua, e Esc para quando a opção Esc para o áudio em "
+          "reprodução está marcada. O player em janela tem avançar, "
+          "voltar e posição.",
           (("sem", "Só tocar, sem janela"),
            ("janela", "Abrir a janela do player")),
+          grupo="Reprodução de áudio"),
+    Opcao("esc_para_audio", "Esc para o áudio em reprodução", "Mídias", True,
+          "Com um áudio ou mensagem de voz tocando sem janela, o primeiro "
+          "Esc para o áudio em qualquer ponto da janela; o Esc seguinte faz "
+          "o que faria normalmente, como sair da conversa. Desmarcada, o "
+          "Esc volta a apenas sair da conversa (ou cancelar o que estiver "
+          "pendente), sem parar o áudio.",
           grupo="Reprodução de áudio"),
     Opcao("enter_audio", "O que o Enter faz numa mensagem de voz ou áudio", "Mídias",
           "abrir", "O que o Enter faz numa mensagem de voz ou áudio. "
@@ -1120,7 +1128,8 @@ OPCOES = (
           "janela). Todos da conversa: toca o próximo áudio, pulando as "
           "mensagens que não são áudio. Só os seguidos: toca os áudios um "
           "depois do outro e para na primeira mensagem que não for áudio, "
-          "como um texto ou uma foto. Baixa antes, se preciso. Esc para.",
+          "como um texto ou uma foto. Baixa antes, se preciso. Esc para "
+          "quando a opção Esc para o áudio em reprodução está marcada.",
           (("sim", "Tocar todos os áudios da conversa em sequência"),
            ("bloco", "Tocar só os áudios seguidos, até uma mensagem que "
                      "não seja áudio"),

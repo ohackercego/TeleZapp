@@ -7171,6 +7171,13 @@ class Janela(wx.Frame):
                 if foco is self.lista_msgs and self.modo_msg:
                     self._sair_selecao(self.lista_msgs)
                     return
+                if self.atual is not None and self.audio is not None and \
+                        self.cfg.get("esc_para_audio"):
+                    # com a opcao ligada, o primeiro Esc so para o som; o
+                    # seguinte faz o que seria feito aqui (sair da caixa,
+                    # fechar a conversa, cancelar download etc.)
+                    self._parar_audio()
+                    return
                 if foco is self.caixa or foco in self.botoes_envio:
                     self._sair_da_caixa()
                     return
@@ -7178,7 +7185,6 @@ class Janela(wx.Frame):
                         foco in self._botoes_de_contexto():
                     # nos botoes depois da lista, o mesmo que na lista
                     if not self._cancelar_download() and \
-                            not self._parar_audio() and \
                             not self._voltar_da_respondida():
                         self._esc_da_conversa()
                     return
