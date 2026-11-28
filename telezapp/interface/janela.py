@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import types
 import time
 from datetime import datetime
 import traceback
@@ -515,6 +516,15 @@ class _ServicoDoApp:
         return self.prov.permitir_escrita_do_robo(self.conversa_id)
 
 
+def _id_mais_antigo(novo, atual):
+    """True se o id `novo` e menor que o `atual` (ids numericos, como os do
+    Telegram, que crescem na ordem das mensagens). Outros ids: False."""
+    try:
+        return int(novo) < int(atual)
+    except (TypeError, ValueError):
+        return False
+
+
 def _chave_em_texto(conversa):
     """"conta|conversa": a chave guardada na ordem das fixadas."""
     return "%s|%s" % conversa.chave
@@ -625,6 +635,7 @@ class Janela(wx.Frame):
         self.rascunhos = {}           # texto nao enviado de cada conversa
         self.indice = {}              # chave -> Conversa
         self.previas = {}      # chave -> (data, trecho, autor, estado da ultima)
+        self._previa_ids = {}  # chave -> id da mensagem da previa (desempate)
         self._previas_lidas = False   # as do banco ja foram lidas?
         self.reacoes_novas = {}       # chave -> reacoes novas as minhas msgs
         self.quem_reagiu = {}         # chave -> [(quem, emoji)] dessas reacoes
@@ -2903,7 +2914,19 @@ class Janela(wx.Frame):
             return False
         antes = self.previas.get(chave)
         if antes is not None and msg.data < antes[0]:
+            log.info("previa mantida: mensagem %s (data %s) mais velha que a "
+                     "atual (data %s)", msg.id, msg.data, antes[0])
             return False
+        if antes is not None and msg.data == antes[0] and \
+                _id_mais_antigo(msg.id, self._previa_ids.get(chave)):
+            log.info("previa mantida: mensagem %s empata a data %s com a "
+                     "atual %s e e mais antiga", msg.id, msg.data,
+                     self._previa_ids.get(chave))
+            # a data vem em segundos inteiros: um robo que responde na hora
+            # empata com a mensagem enviada daqui, e a que chegou depois
+            # (mas e mais antiga) nao pode tomar o lugar da mais nova
+            return False
+        self._previa_ids[chave] = msg.id
         conv = self.indice.get(chave)
         grupo = conv is not None and conv.tipo == "grupo"
         quem = self._quem_enviou(msg) if grupo else ""
@@ -2922,6 +2945,7 @@ class Janela(wx.Frame):
         if not self._previas_lidas:
             return False       # ainda nao leu as do banco: a leitura pega
         antes = self.previas.pop(chave, None)
+        self._previa_ids.pop(chave, None)
         for x in reversed(self.banco.mensagens(chave[0], chave[1], 50)):
             if not self._escondida(x):
                 self._atualizar_previa(chave, x)
@@ -5287,6 +5311,8 @@ class Janela(wx.Frame):
                                 msg.id) == "mensagem" or \
                 msg.data <= (self.banco.apagada_ate(
                     msg.conta_id, msg.conversa_id) or -1):
+            log.info("mensagem nova %s ignorada: ja limpa ou apagada",
+                     msg.id)
             return
         chave = (msg.conta_id, msg.conversa_id)
         conv = e.conversa or self.indice.get(chave)
@@ -5305,7 +5331,10 @@ class Janela(wx.Frame):
             conv.nao_lidas -= 1
             self.banco.salvar_conversas([conv])
         if not calada:
-            self._atualizar_previa(chave, msg)
+            mudou = self._atualizar_previa(chave, msg)
+            log.info("previa da lista: mensagem %s, data %s, trocou=%s, "
+                     "previas lidas=%s", msg.id, msg.data, mudou,
+                     self._previas_lidas)
         self._refazer_lista_logo()
         if e.enviada_daqui:
             self._fim_do_envio(chave)
@@ -5324,6 +5353,10 @@ class Janela(wx.Frame):
                     p.marcar_como_lida(msg.conversa_id)
             elif not msg.minha:
                 self._leitura_pendente.add(chave)
+        if calada and msg.tipo != m.AVISO_MEMBROS and not msg.minha and \
+                self.cfg.get("apagar_dos_silenciados"):
+            self._apagar_silenciadas([msg])        # em silencio, aqui e no celular
+            return
         if msg.minha or e.silenciosa or calada or msg.tipo == m.AVISO_MEMBROS:
             return  # minha, da sincronia inicial ou silenciada: sem aviso
         self._ia_automatica(msg)
@@ -7678,17 +7711,20 @@ class Janela(wx.Frame):
         pode aparecer por outro endereco do que quando foi silenciada."""
         if x.minha or not x.remetente:
             return False
+        return self._remetente_silenciado(x.conta_id, x.conversa_id,
+                                          x.remetente)
+
+    def _remetente_silenciado(self, conta_id, conversa_id, remetente):
         formas = silenciados.formas_do_grupo(
-            self.cfg.get("participantes_silenciados"), x.conta_id,
-            x.conversa_id)
+            self.cfg.get("participantes_silenciados"), conta_id, conversa_id)
         if not formas:
             return False
-        if x.remetente in formas:
+        if remetente in formas:
             return True
-        chave = (x.conta_id, x.remetente)
+        chave = (conta_id, remetente)
         if chave not in self._formas_cache:
             self._formas_cache[chave] = self._formas_do_remetente(
-                x.conta_id, x.remetente)
+                conta_id, remetente)
         return bool(self._formas_cache[chave] & formas)
 
     def _formas_do_remetente(self, conta_id, remetente):
@@ -7708,14 +7744,106 @@ class Janela(wx.Frame):
         if x is None or not self._pode_silenciar(x):
             return
         nome = x.autor or self._quem_enviou(x) or x.remetente
+        apagar = False
+        if self.cfg.get("apagar_dos_silenciados"):
+            apagar = self._perguntar_apagar_silenciado(x, nome)
+            if apagar is None:
+                return
         self.cfg.set("participantes_silenciados", silenciados.com_participante(
             self.cfg.get("participantes_silenciados"), x.conta_id,
             x.conversa_id, x.remetente, nome,
             self._formas_do_remetente(x.conta_id, x.remetente)))
         self._silenciados_mudaram((x.conta_id, x.conversa_id))
+        if apagar:
+            self._apagar_antigas_do_silenciado(x.conta_id, x.conversa_id, nome)
+            return
         self.fala.falar("%s silenciado neste grupo. Para voltar a ver as "
                         "mensagens, use Participantes silenciados nos "
                         "detalhes do grupo." % nome, interromper=True)
+
+    def _perguntar_apagar_silenciado(self, x, nome):
+        """True: silenciar e apagar; False: so silenciar; None: desistiu."""
+        whats = self.contas.servico(x.conta_id) == "whatsapp" \
+            if self.contas else False
+        onde = ("Elas saem daqui e do celular (como \"apagar para mim\": os "
+                "outros membros não ficam sabendo)." if whats else
+                "Elas saem só daqui: no Telegram, apagar em grupo é para "
+                "todos.")
+        dlg = wx.MessageDialog(
+            self, "Silenciar %s e apagar as mensagens dela, as de agora e "
+            "as que chegarem depois? %s Não dá para desfazer." % (nome, onde),
+            "Silenciar participante",
+            wx.YES_NO | wx.CANCEL | wx.CANCEL_DEFAULT | wx.ICON_QUESTION)
+        dlg.SetYesNoCancelLabels("Silenciar e apagar", "Só silenciar",
+                                 "Cancelar")
+        try:
+            r = dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+        if r == wx.ID_CANCEL:
+            return None
+        return r == wx.ID_YES
+
+    def _apagar_antigas_do_silenciado(self, conta_id, conversa_id, nome):
+        """As que o banco guarda de quem acabou de ser silenciado (a leitura
+        fica fora da janela: o grupo pode ter milhares)."""
+        def trabalho():
+            achadas = []
+            try:
+                for (_, _, mid, _, _, data, minha, rem) in \
+                        self.banco.mensagens_para_limpar(conta_id,
+                                                         conversa_id):
+                    if minha or not rem or mid.startswith("local-"):
+                        continue
+                    if self._remetente_silenciado(conta_id, conversa_id, rem):
+                        achadas.append(types.SimpleNamespace(
+                            conta_id=conta_id, conversa_id=conversa_id,
+                            id=mid, minha=False, data=data, remetente=rem))
+            except Exception:
+                log.exception("achar as mensagens do silenciado")
+            wx.CallAfter(self._antigas_do_silenciado_prontas, achadas, nome)
+        threading.Thread(target=trabalho, daemon=True,
+                         name="achar-silenciadas").start()
+
+    @seguro
+    def _antigas_do_silenciado_prontas(self, achadas, nome):
+        self._apagar_silenciadas(achadas)
+        log.info("silenciado: %d mensagens apagadas", len(achadas))
+        self.fala.falar(
+            "%s silenciado neste grupo. %s apagadas." % (
+                nome, self._plural(len(achadas), "mensagem", "mensagens")
+                .capitalize()), interromper=True)
+
+    def _apagar_silenciadas(self, msgs):
+        """Apaga em silencio as mensagens de participantes silenciados: aqui
+        e, no WhatsApp, no celular (so para mim, pela fila com pausas). No
+        Telegram so aqui."""
+        msgs = [x for x in msgs
+                if not x.minha and not x.id.startswith("local-")]
+        if not msgs:
+            return
+        chaves = {(x.conta_id, x.conversa_id, x.id) for x in msgs}
+        limpeza.apagar_mensagens(self.banco, chaves)
+        self._tirar_da_memoria(chaves)
+        por_conta = {}
+        for x in msgs:
+            por_conta.setdefault(x.conta_id, []).append(
+                (x.conversa_id, x.id, False, x.data, x.remetente))
+        for conta_id, itens in por_conta.items():
+            if not self.contas or self.contas.servico(conta_id) != "whatsapp":
+                continue
+            prov = self.contas.provedor(conta_id)
+            if prov is not None:
+                threading.Thread(
+                    target=self._apagar_silenciadas_na_conta,
+                    args=(prov, itens), daemon=True,
+                    name="apagar-silenciadas").start()
+
+    def _apagar_silenciadas_na_conta(self, prov, itens):
+        try:
+            prov.apagar_varias_mensagens(itens, False)
+        except Exception:
+            log.exception("apagar as mensagens do silenciado no celular")
 
     def _silenciados_mudaram(self, chave):
         self._formas_cache.clear()
@@ -12840,7 +12968,10 @@ class Janela(wx.Frame):
         (baixando antes, se preciso). Nao mexe na selecao da lista.
         so_seguidos: para na primeira mensagem que nao for audio, em vez de
         pular ate o proximo audio. Devolve False se nao havia proximo."""
-        lista = self.cache.get((chave[0], chave[1]), [])
+        # so o que a lista mostra: o participante silenciado nao toca
+        # nem quebra a sequencia de quem esta seguida
+        lista = [x for x in self.cache.get((chave[0], chave[1]), [])
+                 if x.chave == chave or not self._escondida(x)]
         achou = False
         for x in lista:
             if achou and so_seguidos and (
@@ -13551,7 +13682,7 @@ class Janela(wx.Frame):
         """Passa ao modulo de sons o que a pessoa escolheu para cada evento."""
         ativo = self.cfg.get("pacote_de_sons")
         if ativo not in dict(pacotes_de_som.listar()):
-            ativo = pacotes_de_som.PADRAO
+            ativo = pacotes_de_som.DE_FABRICA
         desativados = (self.cfg.get("sons_desativados") or {}).get(ativo, [])
         definir_sons(pacotes_de_som.mapa(ativo, desativados))
         definir_sem_cortar(self.cfg.get("sons_sem_cortar"))

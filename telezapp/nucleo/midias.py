@@ -332,6 +332,9 @@ class GerenteMidias:
         msg = e.mensagem
         if msg.minha or msg.tipo not in armazem.BAIXAVEIS:
             return
+        # status (story): nunca baixa sozinho, so quando a pessoa abre
+        if msg.conversa_id.startswith("status:") or                 getattr(e.conversa, "tipo", "") == "status":
+            return
         if self.cfg.get("midias_baixar") != "automatico":
             return
         limite = int(self.cfg.get("midias_limite_auto_mb") or 0) * 1048576

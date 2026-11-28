@@ -236,6 +236,7 @@ class JanelaNavegador(wx.Frame):
         self._modo = sites.COMPUTADOR
         self._tamanho_antes = None
         self._perguntando = False
+        self._frase_recusada = False
         os.environ["WEBVIEW2_USER_DATA_FOLDER"] = config.pasta("webview")
         painel = wx.Panel(self)
         self.web = webview.WebView.New(painel, backend=webview.WebViewBackendEdge)
@@ -393,9 +394,36 @@ class JanelaNavegador(wx.Frame):
         elif r == wx.ID_CANCEL:
             self._sites.nunca_guardar(url)
 
+    def _abrir_frase(self):
+        """True se os dados guardados podem ser lidos. Com a frase ligada e
+        sem a chave deste computador, pede a frase (uma vez por execucao)."""
+        if not self._sites.bloqueado():
+            return True
+        if self._frase_recusada or self._perguntando:
+            return False
+        self._perguntando = True
+        try:
+            while True:
+                dlg = wx.PasswordEntryDialog(
+                    self, "Digite a frase das senhas e dos campos guardados "
+                    "do navegador para preenchê-los neste computador. "
+                    "Cancelar abre os sites sem preencher.", NOME)
+                r = dlg.ShowModal()
+                frase = dlg.GetValue()
+                dlg.Destroy()
+                if r != wx.ID_OK:
+                    self._frase_recusada = True
+                    return False
+                if self._sites.desbloquear(frase):
+                    return True
+                wx.MessageBox("A frase não confere.", NOME,
+                              wx.OK | wx.ICON_WARNING, self)
+        finally:
+            self._perguntando = False
+
     def _devolver_dados_salvos(self):
         """Depois que a pagina carrega: o que a pessoa marcou e a senha."""
-        if not self._lembra():
+        if not self._lembra() or not self._abrir_frase():
             return
         url = self.web.GetCurrentURL() or self._url
         try:

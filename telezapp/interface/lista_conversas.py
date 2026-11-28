@@ -405,7 +405,8 @@ class BlocoAviso:
 
 
 class DialogoAvisoNova(wx.Dialog):
-    """Um bloco de lista + modelo para cada tipo de conversa."""
+    """O aviso falado de mensagem nova: um botao por tipo de conversa, e cada
+    um abre a janela com a lista e o modelo daquele tipo."""
 
     def __init__(self, pai, ler, gravar, fala=None, nucleo=None, foco=None,
                  tocar=None):
@@ -415,15 +416,58 @@ class DialogoAvisoNova(wx.Dialog):
             pai, title="Aviso falado de mensagem nova",
             style=wx.DEFAULT_DIALOG_STYLE)
         self.lc, self.fala = nucleo, fala
+        self._args = (ler, gravar, fala, tocar)
+        self.botoes_tipo = {}
         sizer = wx.BoxSizer(wx.VERTICAL)
         sizer.Add(wx.StaticText(
             self, label="O que o TeleZapp fala quando chega uma mensagem "
-                        "nova. Marque os itens e escreva o modelo da frase "
-                        "com as flags."), 0, wx.ALL, 10)
-        self.blocos = {}
+                        "nova. Escolha o tipo de conversa para marcar os "
+                        "itens e escrever o modelo da frase com as flags."),
+            0, wx.ALL, 10)
         for tipo in nucleo.TIPOS:
-            self.blocos[tipo] = BlocoAviso(
-                self, self, sizer, nucleo, tipo, ler, gravar, fala, tocar)
+            b = wx.Button(self, label=nucleo.rotulo_tipo(tipo))
+            b.Bind(wx.EVT_BUTTON, lambda e, t=tipo: self.abrir(t))
+            sizer.Add(b, 0, wx.ALL, 8)
+            self.botoes_tipo[tipo] = b
+        sizer.Add(wx.Button(self, wx.ID_OK, "&Fechar"),
+                  0, wx.ALL | wx.ALIGN_RIGHT, 10)
+        self.SetEscapeId(wx.ID_OK)
+        self.SetSizerAndFit(sizer)
+        self.CentreOnParent()
+        if foco:
+            tipo = foco.partition(":")[2] or nucleo.TIPO_PADRAO
+            tipo = nucleo.normalizar_tipo(tipo)
+            # vindo da busca: ja entra na janela do tipo, no item achado
+            wx.CallAfter(self.abrir, tipo, foco)
+
+    def criar_do_tipo(self, tipo, foco=None):
+        ler, gravar, fala, tocar = self._args
+        return DialogoAvisoDoTipo(self, ler, gravar, fala, self.lc, tipo,
+                                  foco=foco, tocar=tocar)
+
+    def abrir(self, tipo, foco=None):
+        dlg = self.criar_do_tipo(tipo, foco)
+        try:
+            dlg.ShowModal()
+        finally:
+            dlg.Destroy()
+        b = self.botoes_tipo.get(tipo)
+        if b:
+            b.SetFocus()
+
+
+class DialogoAvisoDoTipo(wx.Dialog):
+    """A lista de itens e o modelo do aviso de um tipo de conversa."""
+
+    def __init__(self, pai, ler, gravar, fala, nucleo, tipo, foco=None,
+                 tocar=None):
+        super().__init__(
+            pai, title="Aviso falado — %s" % nucleo.rotulo_tipo(tipo),
+            style=wx.DEFAULT_DIALOG_STYLE)
+        self.lc, self.fala = nucleo, fala
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        self.blocos = {tipo: BlocoAviso(
+            self, self, sizer, nucleo, tipo, ler, gravar, fala, tocar)}
         sizer.Add(wx.Button(self, wx.ID_OK, "&Fechar"),
                   0, wx.ALL | wx.ALIGN_RIGHT, 10)
         self.SetEscapeId(wx.ID_OK)

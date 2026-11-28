@@ -6134,3 +6134,23 @@ def test_confirmar_telefone_nao_usa_o_lid_como_se_fosse_telefone():
     p.cliente = types.SimpleNamespace(is_on_whatsapp=is_on_whatsapp)
     assert p.confirmar_telefone("+5517988221151") == (
         "5517988221151@s.whatsapp.net", "")
+
+
+def test_status_vencido_apaga_tambem_o_arquivo_baixado(amb, tmp_path):
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    from telezapp.midia import armazem
+    sid = "status:5551988887777@s.whatsapp.net"
+    pasta = armazem.pasta_da_conversa("w1", sid)
+    arq = os.path.join(pasta, "S0.jpg")
+    with open(arq, "wb") as f:
+        f.write(b"x" * 10)
+    amb.banco.registrar_midia("w1", sid, "S0", "foto", arq, 10, 1.0)
+    # vencido ja ao chegar: a limpeza que a chegada enfileira o tira
+    _status(amb, "S0", "ontem", ts=TS - 3 * 86400)
+    for _ in range(200):
+        if not os.path.exists(arq):
+            break
+        threading.Event().wait(0.02)
+    assert not os.path.exists(arq)
+    assert not os.path.exists(pasta)

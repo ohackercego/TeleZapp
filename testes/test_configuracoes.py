@@ -369,7 +369,7 @@ def test_redefinir_padroes_marca_tudo_como_pendente_e_poupa_a_privacidade(mod):
 
 def pacotes_padrao():
     from telezapp.nucleo import pacotes_de_som
-    return pacotes_de_som.PADRAO
+    return pacotes_de_som.DE_FABRICA
 
 
 def test_opcoes_de_um_servico_so_aparecem_com_conta_dele(mod):

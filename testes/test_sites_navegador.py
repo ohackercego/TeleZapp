@@ -66,3 +66,88 @@ def test_nunca_guardar_e_esquecer(tmp_path):
     assert st.senha_guardada("https://a.com/") is None
     assert st.campos("https://a.com/") == {}
     assert st.exibicao("https://a.com/") == ""
+
+
+# ------------------------------------------------- frase-senha (portatil)
+def _outro_computador(monkeypatch):
+    """O DPAPI de la nao abre o que foi cifrado aqui."""
+    s._CHAVES_ABERTAS.clear()
+    original = s._dpapi
+    monkeypatch.setattr(
+        s, "_dpapi", lambda d, cifrar: original(d, True) if cifrar else None)
+
+
+def test_frase_curta_nao_serve(tmp_path):
+    import pytest
+    st = _sites(tmp_path)
+    assert s.frase_valida("curta")
+    with pytest.raises(ValueError):
+        st.ativar_portatil("curta")
+    assert not st.portatil_ligado()
+
+
+def test_dados_antigos_e_novos_viajam_com_a_frase(tmp_path, monkeypatch):
+    s._CHAVES_ABERTAS.clear()
+    st = _sites(tmp_path)
+    st.guardar_senha("https://facebook.com/login", "ana@x.com", "segredo1")
+    st.guardar_campos("https://a.com/conf", {"t:nome": "Maria"})
+    assert st.ativar_portatil("minha frase longa") == (3, 0)
+    assert (tmp_path / "sites.json.antes-da-frase").exists()
+    st.guardar_senha("https://b.com/", "bia", "segredo2")
+    bruto = (tmp_path / "sites.json").read_text(encoding="utf-8")
+    for segredo in ("segredo1", "segredo2", "Maria", "ana@x.com"):
+        assert segredo not in bruto
+    # neste computador a chave do DPAPI abre sozinha, sem pedir a frase
+    s._CHAVES_ABERTAS.clear()
+    aqui = _sites(tmp_path)
+    assert not aqui.bloqueado()
+    assert aqui.senha_guardada("https://facebook.com/") == ("ana@x.com",
+                                                            "segredo1")
+    # em outro computador, fechado ate a frase certa
+    _outro_computador(monkeypatch)
+    la = _sites(tmp_path)
+    assert la.bloqueado()
+    assert la.senha_guardada("https://facebook.com/") is None
+    assert la.campos("https://a.com/conf") == {}
+    la.guardar_senha("https://c.com/", "x", "y")      # nao grava fechado
+    assert la.senha_guardada("https://c.com/") is None
+    assert la.desbloquear("frase errada") is False and la.bloqueado()
+    assert la.desbloquear("minha frase longa") is True
+    assert la.senha_guardada("https://facebook.com/") == ("ana@x.com",
+                                                          "segredo1")
+    assert la.senha_guardada("https://b.com/") == ("bia", "segredo2")
+    assert la.campos("https://a.com/conf") == {"t:nome": "Maria"}
+    la.guardar_senha("https://c.com/", "x", "y")
+    assert la.senha_guardada("https://c.com/") == ("x", "y")
+    assert la.mesma_senha("https://c.com/", "x", "y")
+
+
+def test_valor_que_o_dpapi_nao_abre_sai_na_conversao(tmp_path, monkeypatch):
+    st = _sites(tmp_path)
+    st.guardar_senha("https://a.com/", "u", "p")
+    _outro_computador(monkeypatch)
+    la = _sites(tmp_path)
+    assert la.ativar_portatil("minha frase longa") == (0, 2)
+    assert la.senha_guardada("https://a.com/") is None
+    assert (tmp_path / "sites.json.antes-da-frase").exists()
+
+
+def test_desligar_a_frase_volta_ao_dpapi(tmp_path):
+    s._CHAVES_ABERTAS.clear()
+    st = _sites(tmp_path)
+    st.guardar_senha("https://a.com/", "u", "p")
+    st.ativar_portatil("minha frase longa")
+    assert st.desativar_portatil() == (2, 0)
+    assert not st.portatil_ligado()
+    s._CHAVES_ABERTAS.clear()
+    assert _sites(tmp_path).senha_guardada("https://a.com/") == ("u", "p")
+
+
+def test_apagar_tudo_mantem_a_frase(tmp_path):
+    s._CHAVES_ABERTAS.clear()
+    st = _sites(tmp_path)
+    st.guardar_senha("https://a.com/", "u", "p")
+    st.ativar_portatil("minha frase longa")
+    st.apagar_tudo()
+    assert st.portatil_ligado()
+    assert st.senha_guardada("https://a.com/") is None

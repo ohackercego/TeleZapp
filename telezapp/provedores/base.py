@@ -352,9 +352,10 @@ class Provedor(ABC):
         True se o servico foi avisado."""
         return False
 
-    def apagar_varias_mensagens(self, itens):
+    def apagar_varias_mensagens(self, itens, avisar=True):
         """A limpeza apagou muitas: itens = [(conversa, id, minha, data,
-        remetente)], so para mim, em segundo plano. Devolve quantas aceitou."""
+        remetente)], so para mim, em segundo plano. Devolve quantas aceitou.
+        avisar=False: sem falar ao terminar (silenciados)."""
         return 0
 
     # True nos servicos em que o TeleZapp sabe tirar a conta de um grupo

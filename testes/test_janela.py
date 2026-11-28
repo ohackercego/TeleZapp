@@ -3572,10 +3572,12 @@ def test_salvar_conversa_avisa_que_esta_preparando(j, monkeypatch, tmp_path):
                         lambda ms, f: pendentes.append(f), raising=False)
 
     class Fio:
-        def __init__(self, target, daemon):
+        def __init__(self, target, daemon=None, args=()):
             self.target = target
 
         def start(self):
+            if getattr(self.target, "__module__", "") ==                     "telezapp.acessibilidade.fala":
+                return          # o som toca em thread propria: aqui, mudo
             threads.append(self.target)
     monkeypatch.setattr(jm.threading, "Thread", Fio)
     ditas = []
@@ -4861,7 +4863,9 @@ def test_transcricao_e_falada_inteira_manual_e_automatica(
 def test_aplicar_pacote_de_sons_troca_os_sons_dos_eventos(j):
     from telezapp.acessibilidade import fala
     from telezapp.nucleo import pacotes_de_som as pk
-    assert j.cfg.get("pacote_de_sons") == "padrao"
+    assert j.cfg.get("pacote_de_sons") == "diversos"   # padrao de fabrica
+    j._aplicar_opcao("sons_pacotes", {"ativo": "padrao", "desativados": {},
+                                      "erros": []})
     assert fala.acao_do_som("nova") == ("padrao", "")
     j._aplicar_opcao("sons_pacotes", {"ativo": "telezapp",
                                       "desativados": {"telezapp": ["erro"]},
@@ -7748,6 +7752,70 @@ def test_gravando_voz_cala_aviso_de_mensagem_nova(j, monkeypatch):
     assert sons and ditas       # voltou ao normal, sem repor o que passou
 
 
+def _silenciar_e_apagar(j, monkeypatch, resposta=True):
+    """Liga a opcao e responde a pergunta; pega o que iria ao celular."""
+    j.cfg.set("apagar_dos_silenciados", True)
+    monkeypatch.setattr(j, "_perguntar_apagar_silenciado",
+                        lambda x, nome: resposta)
+    celular = []
+    monkeypatch.setattr(j, "_apagar_silenciadas_na_conta",
+                        lambda prov, itens: celular.extend(itens))
+
+    class Fio:                       # sem thread: o teste ve o resultado
+        def __init__(self, target=None, args=(), **k):
+            self.f, self.a = target, args
+
+        def start(self):
+            self.f(*self.a)
+    monkeypatch.setattr(jm.threading, "Thread", Fio)
+    monkeypatch.setattr(j.contas, "servico", lambda c: "whatsapp",
+                        raising=False)
+    return celular
+
+
+def test_silenciar_com_apagar_tira_antigas_e_novas(j, monkeypatch):
+    ana, bia = _grupo_com_silenciado(j)
+    celular = _silenciar_e_apagar(j, monkeypatch)
+    j._silenciar_participante(ana)
+    j._apagar_antigas_do_silenciado("t1", "20", "Ana")
+    j.banco.mensagens_para_limpar  # leitura real do banco
+    restantes = [x.id for x in j.cache[("t1", "20")]]
+    assert "6" not in restantes and "7" in restantes
+    assert [x.id for x in j.banco.mensagens("t1", "20")].count("6") == 0
+    assert [i[1] for i in celular] == ["6"]
+    nova = msg("9", "calada", conversa="20")
+    nova.remetente, nova.minha = "ana@lid", False
+    j._fechar_conversa()
+    j._ev_nova(ev.MensagemNova(nova, j.indice[("t1", "20")]))
+    assert "9" not in [x.id for x in j.cache[("t1", "20")]]
+    assert [i[1] for i in celular] == ["6", "9"]
+
+
+def test_so_silenciar_nao_apaga(j, monkeypatch):
+    ana, _ = _grupo_com_silenciado(j)
+    celular = _silenciar_e_apagar(j, monkeypatch, resposta=False)
+    j._silenciar_participante(ana)
+    assert "6" in [x.id for x in j.cache[("t1", "20")]]
+    assert celular == []
+
+
+def test_cancelar_a_pergunta_nao_silencia(j, monkeypatch):
+    ana, _ = _grupo_com_silenciado(j)
+    _silenciar_e_apagar(j, monkeypatch, resposta=None)
+    j._silenciar_participante(ana)
+    assert not j.cfg.get("participantes_silenciados")
+
+
+def test_opcao_desligada_nova_de_silenciado_fica(j, monkeypatch):
+    ana, _ = _grupo_com_silenciado(j)
+    j._silenciar_participante(ana)
+    nova = msg("9", "calada", conversa="20")
+    nova.remetente, nova.minha = "ana@lid", False
+    j._fechar_conversa()
+    j._ev_nova(ev.MensagemNova(nova, j.indice[("t1", "20")]))
+    assert "9" in [x.id for x in j.cache[("t1", "20")]]
+
+
 def test_so_mensagem_de_outro_em_grupo_pode_silenciar(j):
     ana, _ = _grupo_com_silenciado(j)
     assert j._pode_silenciar(ana)
@@ -8425,10 +8493,12 @@ def test_novo_topico_pede_o_nome_cria_e_abre_o_topico(j, monkeypatch):
 
     class SemThread:
         def __init__(self, target=None, args=(), **k):
-            self.alvo = target
+            self.alvo, self.args = target, args
 
         def start(self):
-            self.alvo()
+            if getattr(self.alvo, "__module__", "") == "telezapp.acessibilidade.fala":
+                return          # o som toca em thread propria: aqui, mudo
+            self.alvo(*self.args)
     monkeypatch.setattr(jm.wx, "TextEntryDialog", Pergunta, raising=False)
     monkeypatch.setattr(jm.threading, "Thread", SemThread)
     monkeypatch.setattr(jm.wx, "CallAfter", lambda f, *a: f(*a))
@@ -8665,6 +8735,27 @@ def test_conversa_limpa_no_celular_deixa_o_que_chegou_depois(j):
     j.b.publicar(ev.ConversaLimpaNoCelular("t1", "10", AGORA - 20))
     assert [x.id for x in j.banco.mensagens("t1", "10")] == ["2"]
     assert j.previas[("t1", "10")][1] == "nova"
+
+
+def test_previa_empate_de_data_fica_com_a_de_id_maior(j):
+    """Robo que responde no mesmo segundo: a resposta (id maior) chega antes
+    da minha mensagem enviada (id menor) e a previa nao volta para a minha."""
+    j.b.publicar(ev.ConversasAtualizadas("t1", [
+        conv("10", "Bot", data=AGORA)]))
+    _com_previas(j, [])
+    chave = ("t1", "10")
+    resposta = m.Mensagem("t1", "10", "21", texto="resposta", data=AGORA)
+    minha = m.Mensagem("t1", "10", "20", texto="pergunta", data=AGORA,
+                       minha=True)
+    assert j._atualizar_previa(chave, resposta)
+    assert not j._atualizar_previa(chave, minha)
+    assert j.previas[chave][1] == "resposta"
+    # na ordem certa tambem
+    j.previas.pop(chave)
+    j._previa_ids.pop(chave)
+    assert j._atualizar_previa(chave, minha)
+    assert j._atualizar_previa(chave, resposta)
+    assert j.previas[chave][1] == "resposta"
 
 
 def test_mensagem_apagada_refaz_a_previa_com_a_que_sobrou(j):

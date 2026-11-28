@@ -188,6 +188,19 @@ def test_baixar_automatico_so_quando_configurado_e_dentro_do_limite(g):
     assert fim(g.fila).mensagem_id == "G"
 
 
+def test_status_nunca_baixa_sozinho_mesmo_no_automatico(g):
+    g.cfg.set("midias_baixar", "automatico")
+    nova(g, msg("S1", conversa="status:5551@s.whatsapp.net"), silenciosa=True)
+    time.sleep(0.2)
+    assert g.f.chamadas == []
+    nova(g, msg("S2"), conversa=m.Conversa("c1", "x", "Status de Ana", "w",
+                                           "status"))
+    time.sleep(0.2)
+    assert g.f.chamadas == []
+    nova(g, msg("F"))                                   # comum continua
+    assert fim(g.fila).mensagem_id == "F"
+
+
 def test_pedido_da_pessoa_assume_o_download_automatico(g):
     g.f.modo = "lento"
     x = msg()
