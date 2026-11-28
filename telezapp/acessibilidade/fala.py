@@ -194,7 +194,7 @@ _tom_de_chamada = TOM_DE_CHAMADA_PADRAO
 INTERVALO_TOQUE_MS = 3000        # o toque de quem recebe repete mais rapido
 # Um toque escolhido pelo usuario pode ser mais longo que os bips: espera o
 # som terminar e ainda da essa pausa antes de repetir.
-PAUSA_ENTRE_TOQUES_MS = 500
+PAUSA_ENTRE_TOQUES_MS = 40
 
 
 def tom_padrao(tipo):

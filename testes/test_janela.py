@@ -8547,7 +8547,7 @@ def test_toque_espera_o_fim_do_som_e_nao_repete_duas_cadeias(j, monkeypatch):
     monkeypatch.setattr(jm.wx, "CallLater", call_later, raising=False)
     monkeypatch.setattr(jm, "duracao_do_som", lambda tipo, servico="": 9.0)
     j._repetir_toque(object(), "tocando", "toque", "whatsapp")
-    assert timers[0].ms == 9500          # 9 s de som + 500 ms de pausa
+    assert timers[0].ms == 9040          # 9 s de som + 40 ms de pausa
 
     # Uma nova atualizacao da janela cancela o timer anterior.
     j._repetir_toque(object(), "tocando", "toque", "whatsapp")
