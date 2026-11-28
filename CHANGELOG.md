@@ -7,6 +7,10 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## Próxima versão (ainda sem número)
+
+Volume do player de vídeo e das mensagens de voz (relato de 28/11): `visualizadores._MotorMediaCtrl._aplicar_volume` reaplica o volume escolhido depois de `MediaCtrl.Load`, porque o controle do Windows volta a 100% ao carregar o arquivo; o aviso `EVT_MEDIA_LOADED` também reaplica. Em Mídias, dois itens novos sem tecla de fábrica, "Aumentar o volume das mensagens de voz em 5%" (`volume_mais`) e "Diminuir..." (`volume_menos`), chamam `janela._mudar_volume`: mudam `volume_reproducao` de 5 em 5% (0 a 100), valem para o áudio que já toca e ficam para as próximas reproduções. `janela._volume` trata 0 como volume válido (mudo), e `_tocar_sem_janela` passa o volume guardado ao `Reprodutor`. Testes em `test_visualizadores.py` e `test_janela.py`.
+
 ## 2026.11.28.1
 
 - **Novo pacote de sons "Padrão":** o TeleZapp agora vem com um pacote de sons próprio, o Padrão, que é o primeiro da lista e fica escolhido até a pessoa escolher outro (Configurações, Sons, Pacote de sons). Tem sons para mensagem nova, conectado, enviada, menção ou resposta, reação, grupo, canal, comunidade, download e tarefa prontos e toque de chamada; os eventos que ele não tem tocam o bip do sistema. Os bips que eram o padrão continuam como o pacote "Bips do sistema", e quem tinha escolhido esse pacote continua com ele.
