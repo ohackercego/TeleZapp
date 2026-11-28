@@ -53,6 +53,24 @@ def test_acao_do_som(tmp_path):
     fala.definir_sons({})
 
 
+def test_limite_do_topo_toca_o_som_da_casa_espelhado(monkeypatch, tmp_path):
+    import numpy as np
+    dados = np.array([[1.0, 0.0], [0.5, 0.25]], dtype=np.float32)
+    tocados = []
+    monkeypatch.setattr(fala, "_indice_dos_avisos", lambda: None)
+    monkeypatch.setattr(fala, "_ler_som", lambda c, s: (dados, 44100))
+    monkeypatch.setattr(fala, "_tocar_pelo_fluxo",
+                        lambda d, t, disp=None: tocados.append(d.copy()))
+    monkeypatch.setattr(fala, "_pre_carregados", {})
+    arq = str(tmp_path / "x.ogg")
+    open(arq, "wb").close()
+    fala._tocar_arquivo("limite_da_lista", arq, True)
+    fala._tocar_arquivo("limite_da_lista", arq, False)
+    assert tocados[0].tolist() == [[0.0, 1.0], [0.25, 0.5]]   # espelhado
+    assert tocados[1].tolist() == dados.tolist()              # como esta
+    assert dados.tolist() == [[1.0, 0.0], [0.5, 0.25]]        # original intacto
+
+
 def test_arquivo_de_som_toca_pelo_fluxo(tmp_path, monkeypatch):
     tocados = []
     monkeypatch.setattr(fala, "_indice_dos_avisos", lambda: None)

@@ -663,6 +663,18 @@ OPCOES = (
           "você apaga pelo próprio TeleZapp continua sendo apagado neste "
           "computador. Só vale para o que for apagado depois de marcar; o "
           "que já saiu não volta."),
+    Opcao("apagar_dos_silenciados",
+          "Ao silenciar um participante, apagar as mensagens dele também",
+          "Privacidade", False,
+          "Marcada, silenciar um participante de um grupo (menu da "
+          "mensagem) apaga as mensagens dele, as que já estão aqui e as que "
+          "chegarem depois, sem avisar. No WhatsApp elas saem também do "
+          "celular, como \"apagar para mim\": só a sua conta é afetada e os "
+          "outros membros do grupo não ficam sabendo. No Telegram saem só "
+          "do TeleZapp, porque lá apagar em grupo grande é para todos. Ao "
+          "silenciar, o TeleZapp pede confirmação, e as mensagens apagadas "
+          "não voltam, mesmo que você deixe de silenciar a pessoa. "
+          "Desmarcada, silenciar só esconde as mensagens deste computador."),
     Opcao("verificar_atualizacoes",
           "Avisar quando houver versão nova do TeleZapp", "Atualizações",
           True,
@@ -1586,7 +1598,9 @@ OPCOES = OPCOES + (
           "Interface", True,
           "O navegador interno guarda, para cada site, a exibição de celular "
           "ou de computador, o que você marcou e preencheu nos formulários e "
-          "as senhas que você mandar guardar (cifradas, só neste computador). "
+          "as senhas que você mandar guardar (cifradas, só neste computador, a "
+          "não ser que você crie a frase no botão logo abaixo, para levar "
+          "tudo junto na cópia portátil). "
           "Desmarcada, não guarda nem preenche nada. Ao desmarcar, o TeleZapp "
           "pergunta se apaga o que já foi guardado."),
 )
@@ -1672,7 +1686,7 @@ PADROES.update({
     "ia_lista_modelos": {},  # provedor -> modelos que ele ofereceu
     "ia_modelos": {},        # provedor -> modelo escolhido ("" = o padrao)
     "ia_url_personalizada": "",   # endereco do provedor personalizado (https)
-    "pacote_de_sons": "padrao",   # padrao, telezapp ou p:<nome>
+    "pacote_de_sons": "diversos",   # padrao, telezapp, diversos ou p:<nome>
     "sons_desativados": {},      # pacote -> eventos sem som
     "sons_sem_cortar": False,    # avisos juntos tocam ao mesmo tempo
     "lista_conversas": {"ordem": ["nome", "servico", "nao_lidas", "previa",

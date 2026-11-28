@@ -38,6 +38,7 @@ from telezapp.nucleo import chamadas as ch
 from telezapp.nucleo import enviar_contatos as cartoes
 from telezapp.nucleo import eventos as ev
 from telezapp.nucleo import grupo as ng
+from telezapp.nucleo import limpeza
 from telezapp.nucleo import localizacao
 from telezapp.nucleo import uso
 from telezapp.provedores.base import APAGAR_PENDENTE
@@ -2251,14 +2252,15 @@ class ProvedorWhatsApp(Provedor):
 
     PAUSA_ENTRE_EXCLUSOES = 0.25    # segundos: limpeza grande nao vira rajada
 
-    def apagar_varias_mensagens(self, itens):
+    def apagar_varias_mensagens(self, itens, avisar=True):
         for item in itens:
             self.banco.guardar_apagar_pendente(self.conta.id, *item)
-        threading.Thread(target=self._enviar_apagar_pendentes, daemon=True,
+        threading.Thread(target=self._enviar_apagar_pendentes,
+                         args=(avisar,), daemon=True,
                          name="apagar-pendentes").start()
         return len(itens)
 
-    def _enviar_apagar_pendentes(self):
+    def _enviar_apagar_pendentes(self, avisar=True):
         """Um envio de cada vez, e so uma rodada. Para na primeira recusa: a
         colecao saiu de sincronia de novo, e o resto fica guardado."""
         with self._trava:
@@ -2266,7 +2268,7 @@ class ProvedorWhatsApp(Provedor):
                 return
             self._enviando_pendentes = True
         try:
-            self._rodada_de_pendentes()
+            self._rodada_de_pendentes(avisar)
         finally:
             with self._trava:
                 self._enviando_pendentes = False
@@ -2274,7 +2276,7 @@ class ProvedorWhatsApp(Provedor):
     ESPERA_NO_LIMITE = 60           # segundos, quando o WhatsApp pede calma
     VEZES_NO_LIMITE = 10            # esperas seguidas antes de deixar para depois
 
-    def _rodada_de_pendentes(self):
+    def _rodada_de_pendentes(self, avisar=True):
         pendentes = self.banco.apagar_pendentes(self.conta.id)
         enviadas = 0
         esperas = [0]
@@ -2289,7 +2291,7 @@ class ProvedorWhatsApp(Provedor):
         if pendentes:
             log.info("exclusões pendentes: %d de %d enviadas", enviadas,
                      len(pendentes))
-        if enviadas:
+        if enviadas and avisar:
             faltam = len(pendentes) - enviadas
             self._avisar("Mensagens apagadas no celular: %d.%s" % (
                 enviadas, " Faltam %d, que saem na próxima vez que o "
@@ -6805,10 +6807,13 @@ class ProvedorWhatsApp(Provedor):
             velhas = [(self.conta.id, sid, x.id) for x in msgs
                       if x.data < limite]
             if velhas:
-                self.banco.apagar_mensagens(velhas)
+                # apaga tambem os arquivos baixados (so o banco deixava a
+                # midia orfa no disco)
+                limpeza.apagar_mensagens(self.banco, velhas)
                 mudou = True
             if len(velhas) == len(msgs):
                 self.banco.apagar_conversa(self.conta.id, sid, 0)
+                armazem.apagar_conversa(self.conta.id, sid)
                 with self._trava:
                     self._conversas.pop(sid, None)
                     self._nao_lidas.pop(sid, None)

@@ -7,9 +7,36 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
-## Próxima versão (ainda sem número)
+## 2026.11.28.1
 
-(nada ainda)
+- **Novo pacote de sons "Padrão":** o TeleZapp agora vem com um pacote de sons próprio, o Padrão, que é o primeiro da lista e fica escolhido até a pessoa escolher outro (Configurações, Sons, Pacote de sons). Tem sons para mensagem nova, conectado, enviada, menção ou resposta, reação, grupo, canal, comunidade, download e tarefa prontos e toque de chamada; os eventos que ele não tem tocam o bip do sistema. Os bips que eram o padrão continuam como o pacote "Bips do sistema", e quem tinha escolhido esse pacote continua com ele.
+- **Som de limite de lista, um para cada ponta:** o toque de "início ou fim de uma lista" pendia levemente para o canal esquerdo. Agora, ao bater no começo da lista (seta para cima no primeiro item), o som da casa toca espelhado e pende para a direita; no fim da lista (seta para baixo no último) continua como era, pendendo para a esquerda. Sons escolhidos por você tocam como sempre, sem espelhar.
+- **Status do WhatsApp** (relato de usuária: mídias de status apareciam baixadas sem ela abrir): (1) `Midias._ao_evento` não baixa mais status sozinho, nem com "Automaticamente ao receber" (conversa `status:` ou tipo status); só baixa quando a pessoa abre. (2) `_limpar_status_antigos` passou a usar `limpeza.apagar_mensagens` e `armazem.apagar_conversa`: antes só o banco era limpo e os arquivos baixados ficavam órfãos no disco depois das 25 h. Mídias órfãs de status de antes da correção não são recolhidas (o registro delas já foi apagado e a pasta é um hash do id da conversa, sem como saber qual é de status). Testes em `test_midias.py` e `test_provedor_whatsapp.py`.
+
+- Novo: Configurações, Interface, "Levar senhas e campos do navegador comigo
+  (frase)". Com uma frase de 8 caracteres ou mais, o que o navegador interno
+  guarda (senhas e campos) passa a ser cifrado com uma chave tirada da frase
+  (PBKDF2 + AES-GCM, em `navegador_sites.json`), e não mais só com o DPAPI. Ao
+  ligar, tudo o que já estava guardado é convertido ali mesmo (o arquivo antigo
+  fica em `navegador_sites.json.antes-da-frase`; o que o DPAPI não abre é
+  descartado). Neste computador a chave do DPAPI abre sozinha; em outro, o
+  navegador pede a frase uma vez por execução. Sem a frase, abre os sites sem
+  preencher e não grava. A sessão (cookies do WebView2) não viaja.
+- Mudado: o botão "Aviso falado de mensagem nova" saiu de Interface e agora fica
+  dentro da janela "Conteúdo falado". Nele, os tipos de conversa (individuais,
+  grupos e canais) viraram três botões, e cada um abre a janela com a lista e o
+  modelo do seu tipo.
+- Prévia da lista de conversas (interno, não entra nas novidades): no empate de hora (o Telegram usa segundos inteiros) a prévia agora fica com a mensagem de número maior, e cada mensagem nova registra no log se a prévia trocou. Não explica o relato de prévia parada por horas (Fernando 13:42Z x Patricia 17:07Z); causa ainda desconhecida, aguarda log.
+- Corrigido: a sequência de áudios tocava a mensagem de um participante
+  silenciado (a lista a escondia, mas a sequência lia todas). Agora pula o
+  silenciado, sem cortar a sequência de "só os seguidos".
+- Nova opção em Privacidade, desligada por padrão: "Ao silenciar um
+  participante, apagar as mensagens dele também". Ao silenciar, o TeleZapp
+  pergunta (Silenciar e apagar / Só silenciar / Cancelar); apaga as mensagens
+  de agora e as que chegarem depois, em silêncio. No WhatsApp saem também do
+  celular, como "apagar para mim" (pela fila com pausas das exclusões); no
+  Telegram só do TeleZapp. Não dá para desfazer.
+- Teste de extras da mensagem atualizado para o campo `encaminhada`.
 
 ## 2026.11.28.0
 

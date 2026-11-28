@@ -29,10 +29,28 @@ class Gravador:
         self.valor = novo
 
 
+class Todos:
+    """Os tres dialogos de tipo juntos, para os testes alcancarem os blocos."""
+
+    def __init__(self, hub):
+        self.hub = hub
+        self.dialogos = {t: hub.criar_do_tipo(t) for t in an.TIPOS}
+        self.blocos = {t: d.blocos[t] for t, d in self.dialogos.items()}
+
+
 def dialogo(valor=None, foco=None):
     g, fala = Gravador(valor), Fala()
-    d = ui.DialogoAvisoNova(None, g.ler, g.gravar, fala, foco=foco)
-    return d, g, fala
+    hub = ui.DialogoAvisoNova(None, g.ler, g.gravar, fala)
+    return Todos(hub), g, fala
+
+
+def test_janela_tem_um_botao_por_tipo_que_abre_a_do_tipo():
+    d, g, _ = dialogo()
+    hub = d.hub
+    assert list(hub.botoes_tipo) == list(an.TIPOS)
+    for tipo in an.TIPOS:
+        assert hub.botoes_tipo[tipo].GetLabel() == an.ROTULOS_TIPO[tipo]
+        assert list(d.dialogos[tipo].blocos) == [tipo]
 
 
 def test_janela_tem_um_bloco_por_tipo():
@@ -103,7 +121,8 @@ def test_flag_escolhida_no_menu_vai_para_o_fim_do_campo_do_tipo():
     menu = bloco.botao_flags.menu_popup
     hora = menu.itens[5]
     # O comando do item de um popup vai para a janela, nao para o menu.
-    d.ligacoes_por_id[(wx_falso.EVT_MENU, hora.GetId())](None)
+    d.dialogos["grupo"].ligacoes_por_id[
+        (wx_falso.EVT_MENU, hora.GetId())](None)
     assert g.valor["tipos"]["grupo"]["modelo"] == \
         "$New de $Sender_Name$Time"
     assert "hora" not in an.bloco(g.valor, "grupo")["ocultos"]
@@ -149,14 +168,14 @@ def test_botao_de_teste_com_modelo_vazio_diz_que_nao_fala():
 def test_busca_pode_focar_o_modelo_de_cada_tipo():
     for tipo in an.TIPOS:
         g = Gravador(None)
-        d = ui.DialogoAvisoNova(
-            None, g.ler, g.gravar, foco="modelo:%s" % tipo)
+        d = ui.DialogoAvisoNova(None, g.ler, g.gravar).criar_do_tipo(
+            tipo, "modelo:%s" % tipo)
         assert wx_falso._foco[0] is d.blocos[tipo].modelo
 
 
 def test_busca_pode_focar_o_botao_de_teste_de_cada_tipo():
     for tipo in an.TIPOS:
         g = Gravador(None)
-        d = ui.DialogoAvisoNova(
-            None, g.ler, g.gravar, foco="testar:%s" % tipo)
+        d = ui.DialogoAvisoNova(None, g.ler, g.gravar).criar_do_tipo(
+            tipo, "testar:%s" % tipo)
         assert wx_falso._foco[0] is d.blocos[tipo].botoes["testar"]

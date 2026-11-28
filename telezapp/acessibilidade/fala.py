@@ -346,12 +346,14 @@ def _som_fixo_da_casa(tipo):
     return caminho if os.path.isfile(caminho) else ""
 
 
-def bipe(tipo="nova", valor=None, servico=""):
+def bipe(tipo="nova", valor=None, servico="", topo=False):
     """Sons curtos: nova (mensagem recebida), enviada, erro, pronto
     (codigo ou QR pronto), atualizado (QR trocado), conectado e, nas
     chamadas, toque, chamando e desligada. Cada um pode ser desligado ou
     trocado por um arquivo de som (opcoes som_*). Tocam numa thread a parte
-    para nao travar a janela."""
+    para nao travar a janela. `topo` so vale para limite_da_lista: bateu no
+    comeco da lista, entao o som da casa toca espelhado (pende para a
+    direita; o do fim da lista pende para a esquerda)."""
     if tipo == "chamando":
         tocar_tom_de_chamada()
         return
@@ -361,7 +363,10 @@ def bipe(tipo="nova", valor=None, servico=""):
     if acao == "nenhum":
         return
     if acao == "arquivo":
-        threading.Thread(target=_tocar_arquivo, args=(tipo, caminho),
+        espelhar = topo and os.path.basename(caminho).lower().startswith(
+            "limite_da_lista.")
+        threading.Thread(target=_tocar_arquivo,
+                         args=(tipo, caminho, espelhar),
                          daemon=True).start()
         return
     if winsound is None and _indice_dos_avisos() is None:
@@ -370,9 +375,10 @@ def bipe(tipo="nova", valor=None, servico=""):
                      daemon=True).start()
 
 
-def _tocar_arquivo(tipo, caminho):
+def _tocar_arquivo(tipo, caminho, espelhar=False):
     """Toca o arquivo de som (as primeiras LIMITE_SEGUNDOS_ARQUIVO); se nao
-    der, cai no som padrao do evento."""
+    der, cai no som padrao do evento. `espelhar` troca os canais esquerdo e
+    direito (som estereo)."""
     try:
         guardado = _pre_carregados.get(caminho)
         if guardado is not None and guardado[0] == os.path.getmtime(caminho):
@@ -382,6 +388,9 @@ def _tocar_arquivo(tipo, caminho):
             if tipo in EVENTOS_COM_SOM_FIXO:     # curto: fica na memoria
                 _pre_carregados[caminho] = (os.path.getmtime(caminho),
                                             dados, taxa)
+        if espelhar and getattr(dados, "ndim", 1) == 2 and \
+                dados.shape[1] == 2:
+            dados = dados[:, ::-1].copy()
         # o fluxo dos avisos fica aberto: tocar so troca as amostras (abrir o
         # dispositivo a cada som era o que atrasava a reproducao)
         _tocar_pelo_fluxo(dados, taxa, _indice_dos_avisos())
