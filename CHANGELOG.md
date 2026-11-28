@@ -7,6 +7,10 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## Próxima versão (ainda sem número)
+
+Atalhos por categoria (pedido de 28/11): `Registro.categorias` devolve as categorias das funções na ordem do registro, `ModeloConfiguracoes.atalhos_categorias` as expõe à janela, e a tela de Atalhos ganha uma `wx.Choice` "Categoria" com "Todas" e cada categoria. `_atalhos_preencher` filtra `modelo.atalhos_lista` pela categoria escolhida, combinando com a busca; a aba "Todas" mantém o comportamento anterior e o mapa índice → função continua 1:1 para Alterar/Remover/Restaurar. Testes em `test_atalhos.py`, `test_configuracoes.py` e `test_configuracoes_atalhos.py`.
+
 ## 2026.11.28.1
 
 - **Novo pacote de sons "Padrão":** o TeleZapp agora vem com um pacote de sons próprio, o Padrão, que é o primeiro da lista e fica escolhido até a pessoa escolher outro (Configurações, Sons, Pacote de sons). Tem sons para mensagem nova, conectado, enviada, menção ou resposta, reação, grupo, canal, comunidade, download e tarefa prontos e toque de chamada; os eventos que ele não tem tocam o bip do sistema. Os bips que eram o padrão continuam como o pacote "Bips do sistema", e quem tinha escolhido esse pacote continua com ele.
