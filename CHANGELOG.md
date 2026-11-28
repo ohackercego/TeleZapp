@@ -7,6 +7,10 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## Próxima versão (ainda sem número)
+
+Toque de chamada espera o som terminar (relato de 28/11): o intervalo de repetição passou a ser o maior entre o de fábrica (3 s no toque recebido, 4 s/6 s no tom de chamada feita) e a duração do som escolhido mais `PAUSA_ENTRE_TOQUES_MS` (500 ms). `fala.duracao_do_som` lê a duração do arquivo com `soundfile` (limitada a 15 s, como na reprodução) ou soma as notas do bip; som desligado vale 0. `janela._repetir_toque` guarda o `CallLater` e cancela o anterior, para atualizar a janela ou os participantes não começarem uma segunda cadeia de toques. Testes em `test_sons.py` e `test_janela.py`.
+
 ## 2026.11.28.1
 
 - **Novo pacote de sons "Padrão":** o TeleZapp agora vem com um pacote de sons próprio, o Padrão, que é o primeiro da lista e fica escolhido até a pessoa escolher outro (Configurações, Sons, Pacote de sons). Tem sons para mensagem nova, conectado, enviada, menção ou resposta, reação, grupo, canal, comunidade, download e tarefa prontos e toque de chamada; os eventos que ele não tem tocam o bip do sistema. Os bips que eram o padrão continuam como o pacote "Bips do sistema", e quem tinha escolhido esse pacote continua com ele.
