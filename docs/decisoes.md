@@ -1647,3 +1647,4 @@ Ele estranhou eu ter deixado itens para depois sem motivo técnico; não havia. 
 - `falar_fim_da_busca_sozinha` movida para Interface, Conteúdo falado (pedido dele).
 - PR #108 (toque de chamada até o fim): ele não vai testar; vale o teste do Tadeu, o autor do PR.
 - Esc para o áudio com 3 escolhas (lista, janela, nunca): CONFIRMADO ao vivo pelo usuário em 28/11. Comentários postados nos PRs #107, #108, #109 e #111 do Tadeu com as ações tomadas; seguem abertos até a publicação.
+- Navegador interno, levar senhas e campos com a frase: ele configurou a frase, mas não testa em outro computador agora; muitos usuários da portátil levam o app entre computadores e o retorno virá deles. Sem teste ao vivo em outro computador.
