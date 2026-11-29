@@ -1334,3 +1334,25 @@ def test_fixar_arquivada_tambem_desarquiva_na_conta():
     feitos.clear()
     assert not Janela._aplicar_fixar(janela, c, False)
     assert feitos == [("fixar", False)]
+
+
+def test_ordenar_destinos_alfabetica_ou_mais_recentes_com_status_na_frente():
+    from telezapp.nucleo import encaminhar as enc
+    ds = [("c", "2", "Bruno", "privada"), ("c", "1", "ana", "privada"),
+          ("c", "3", "Carla", "privada"), ("c", enc.STATUS_ID, "Meu status", "status")]
+    datas = {"2": 50, "3": 90}
+    de = lambda d: datas.get(d[1])
+    assert [d[2] for d in enc.ordenar(ds, "alfabetica", de)] == [
+        "Meu status", "ana", "Bruno", "Carla"]
+    assert [d[2] for d in enc.ordenar(ds, "recentes", de)] == [
+        "Meu status", "Carla", "Bruno", "ana"]
+
+
+def test_ordenar_nova_mensagem_sem_conversa_vai_para_o_fim_em_ordem_alfabetica():
+    from telezapp.nucleo import nova_mensagem as nm
+    itens = [("1", "Zeca", ""), ("2", "Ana", ""), ("3", "Bia", ""), ("4", "Caio", "")]
+    datas = {"1": 10, "3": 20}
+    assert [t[1] for t in nm.ordenar(itens, "alfabetica", datas.get)] == [
+        "Ana", "Bia", "Caio", "Zeca"]
+    assert [t[1] for t in nm.ordenar(itens, "recentes", datas.get)] == [
+        "Bia", "Zeca", "Ana", "Caio"]

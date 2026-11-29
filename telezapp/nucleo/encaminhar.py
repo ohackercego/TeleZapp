@@ -118,6 +118,17 @@ def destinos(conversas, contatos, conectada, trancadas=False, grupos=(),
     return meu_status + sorted(achados, key=lambda d: d[2].lower())
 
 
+def ordenar(lista, ordem, data_de):
+    """Os destinos em ordem alfabetica ou ("recentes") com a conversa mais
+    recente primeiro; o "Meu status" fica sempre na frente. `data_de(destino)`
+    -> data da ultima atividade, ou None."""
+    from telezapp.nucleo import nova_mensagem as nm
+    status = [d for d in lista if eh_status(d)]
+    resto = nm.ordenar([d for d in lista if not eh_status(d)], ordem,
+                       data_de, nome_de=lambda d: d[2], id_de=lambda d: d)
+    return status + resto
+
+
 def filtrar(lista, busca):
     return [d for d in lista if m.casa_busca(d[2], busca)]
 

@@ -695,3 +695,15 @@ def test_o_layout_antigo_nao_depende_da_pasta_escolhida(cfg, tmp_path):
     assert config.pasta_do_layout_antigo() == config.pasta_dados()
     assert config.pasta_sessoes("t1") == os.path.join(config.pasta_dados(),
                                                       "sessoes")
+
+
+def test_esquecer_conversas_fora_pela_fachada(cfg):
+    """Telegram chama pela fachada Bancos; faltava a ponte (erro de 29/11)."""
+    b = Bancos(cfg)
+    b.salvar_conversas([m.Conversa("t1", "1", "fica", "telegram", tipo="grupo"),
+                        m.Conversa("t1", "2", "saiu", "telegram", tipo="grupo"),
+                        m.Conversa("t2", "3", "outra", "telegram")])
+    assert b.esquecer_conversas_fora("t1", {"1"}) == 1
+    assert [c.id for c in b.conversas("t1")] == ["1"]
+    assert [c.id for c in b.conversas("t2")] == ["3"]
+    b.fechar()
