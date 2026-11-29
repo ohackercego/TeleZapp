@@ -297,7 +297,7 @@ def test_esperas_aninhadas_nao_somam_duas_vezes(cfg):
         time.sleep(0.05)
     total = time.perf_counter() - t0
     soma = uso.espera_acumulada() - antes
-    assert 0.09 < soma <= total          # contada uma vez; duas daria > total
+    assert 0.8 * total < soma <= total          # contada uma vez; duas daria > total
 
 
 def test_pulso_registra_so_atraso_acima_do_limite(cfg):
