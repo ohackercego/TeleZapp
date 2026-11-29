@@ -7,6 +7,17 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## 2026.11.29.0
+
+- **Provedores de IA em lista por tarefa** (`interface/configuracoes.py`, `nucleo/ia`): caixa Tarefa (voz, imagem, vídeo, PDF, texto, tradução) e lista no molde de sons/atalhos, com ativar, Configurar, Subir e Descer; substitui os botões por mídia/provedor e `DialogoOrdemIA`. Bots do Telegram e do WhatsApp (`externos.py`, `bot:telegram`, `bot:whatsapp`) entram nas listas de voz, imagem e vídeo.
+- **Tradução como tarefa própria** (`catalogo.TAREFAS` ganha `TRADUCAO`, `ia_ordem["traducao"]`): o bot tradutor (`bot:traducao`) fica nessa lista; migração copia a ordem do texto (flags `ia_traducao_na_lista`, `ia_bot_tradutor_na_lista`). Removidas as caixas `ia_bot_primeiro`, `ia_bot_traduzir` e `ia_meta_primeiro` (Meta AI sai).
+- **Gemini sobrecarregado** (500, 502, 503 e afins) em `ia/servico.py`: tenta outro modelo do mesmo provedor antes de seguir ao próximo da lista.
+- **Ordem da lista** (rádio) em Nova mensagem e Encaminhar (`nova_mensagem.py`, `encaminhar.py`).
+- **Rótulo "Escreva para <nome>"** na caixa de digitar (`janela._rotular_caixa`, rótulo criado antes do campo).
+- **Aviso de membros sem autor** (`lista_conversas.autor_da_mensagem` devolve "" para `AVISO_MEMBROS`).
+- **Total de conversas ao abrir (Telegram):** `banco.esquecer_conversas_fora`, chamada em `telegram._atualizar_conversas` e ponte em `Bancos`; apaga só a linha da conversa ausente da lista do servidor, nunca com lista vazia. Logs de diagnóstico removidos.
+- Testes: `test_ia.py`, `test_configuracoes.py`, `test_janela.py`, `test_banco.py`, `test_bancos.py`, `test_lista_conversas.py`, `test_nucleo.py`.
+
 ## 2026.11.28.2
 
 - **Navegador interno num botão próprio** (Configurações, Interface): `config.OPCOES` com `abrir_links_em` e `navegador_lembrar_sites` em `grupo="Navegador interno"`. A janela do grupo (`DialogoGrupoOpcoes`) ganhou o botão da frase; as perguntas de apagar e as janelas da frase abrem com o diálogo aberto como dono. Na busca de Configurações, desmarcar "lembrar" também pergunta se apaga o que já estava guardado.

@@ -661,6 +661,7 @@ class Janela(wx.Frame):
         pacotes_de_som.migrar_tipos_de_conversa(cfg)
         self._carregar_sons()
         self._carregar_limites_ia()
+        self._migrar_bots_para_as_listas()
         m.definir_modo_previa(cfg.get("previa_links"))
         self._carregar_previa_de_links()
         self.conversas = []           # as do filtro, pela ultima mensagem
@@ -4444,7 +4445,9 @@ class Janela(wx.Frame):
                 len(pulados), "; ".join(sorted(set(pulados))))
         dlg = je.DialogoEncaminhar(
             self, destinos, rotulo, resumo,
-            enc.categorias(conversas, contatos, grupos))
+            enc.categorias(conversas, contatos, grupos),
+            data_de=lambda d: getattr(self.indice.get((d[0], d[1])),
+                                      "data", None))
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 return
@@ -7566,7 +7569,8 @@ class Janela(wx.Frame):
             # posto quando o servidor responder
             self.esperando_servidor = True
         self.rot_msgs.SetLabel("Mensagens de " + conv.nome)
-        self.rot_caixa.SetLabel("Digite sua mensagem")
+        self.rot_caixa.SetLabel("Escreva para " + conv.nome
+                                if conv.nome else "Digite sua mensagem")
         self.caixa.SetValue(self.rascunhos.get(conv.chave, ""))
         self._escrita_liberada = not conv.somente_leitura
         self._mostrar_conversa(True, self._escrita_liberada)
@@ -8996,8 +9000,7 @@ class Janela(wx.Frame):
                 fora.append(y)
             elif m.extras_de(y)["ia"].get("texto"):
                 ja.append(y)
-            elif not (self._ia_tem_provedor(genero) or
-                      self._externo_para(genero)):
+            elif not self._ia_tem_provedor(genero):
                 sem.append(y)
             else:
                 processar.append(y)
@@ -9087,8 +9090,8 @@ class Janela(wx.Frame):
         ordens = self.cfg.get("ia_ordem") or {}
         ordem = [p for p in ordens.get(tarefa, [])
                  if cat_ia.aceita(p, genero)]
-        meta = self._externo_para(genero)
-        if not ordem and meta is None:
+        externos = self._externos_do_genero(genero)
+        if not ordem and not externos:
             if auto:
                 return
             bipe("erro")
@@ -9099,7 +9102,7 @@ class Janela(wx.Frame):
             self._configuracoes("Inteligência artificial")
             return
         com_chave = [p for p in ordem if self._ia_tem(p)]
-        if not com_chave and meta is None:
+        if not com_chave and not externos:
             if auto:
                 return
             bipe("erro")
@@ -9164,13 +9167,17 @@ class Janela(wx.Frame):
         perfil = self.cfg.get("ia_perfil") or "medio"
         chaves = {p: self._ia_chave(p)
                   for p in com_chave + com_chave_audio}
+        total = self._ordem_com_externos(genero, externos)
         self._ia_ocupadas.add(x.chave)
         if not auto:
+            primeiro = total[0]
             self.fala.falar("Enviando para %s. Aviso quando terminar." %
-                            (("o " + meta.nome[0].lower() + meta.nome[1:]
-                              if meta.nome.startswith("Bot") else
-                              "a " + meta.nome) if meta is not None else
-                             cat_ia.PROVEDORES[com_chave[0]].nome),
+                            (("o " + externos[primeiro].nome[0].lower() +
+                              externos[primeiro].nome[1:]
+                              if externos[primeiro].nome.startswith("Bot")
+                              else "a " + externos[primeiro].nome)
+                             if primeiro in externos else
+                             cat_ia.PROVEDORES[primeiro].nome),
                             interromper=not em_fila)
 
         def trabalho():
@@ -9183,9 +9190,9 @@ class Janela(wx.Frame):
                     r, erro = None, "Cancelada."
                 else:
                     r, erro = servico_ia.executar_em_ordem(
-                        genero, caminho, com_chave, chaves.get, modelos,
+                        genero, caminho, total, chaves.get, modelos,
                         perfil, ordem_audio=com_chave_audio,
-                        meta=meta), None
+                        externos=externos), None
             except ErroIA as e:
                 r, erro = None, e.texto
             except Exception:
@@ -9207,8 +9214,8 @@ class Janela(wx.Frame):
         ordem = [p for p in (self.cfg.get("ia_ordem") or {}).get(tarefa, [])
                  if cat_ia.aceita(p, genero)]
         com_chave = [p for p in ordem if self._ia_tem(p)]
-        meta = self._externo_para(genero)
-        if not com_chave and meta is None:
+        externos = self._externos_do_genero(genero)
+        if not com_chave and not externos:
             bipe("erro")
             self.fala.falar(
                 "Marque os provedores de imagem e digite a chave em "
@@ -9236,16 +9243,18 @@ class Janela(wx.Frame):
         modelos = dict(self.cfg.get("ia_modelos") or {})
         perfil = self.cfg.get("ia_perfil") or "medio"
         chaves = {p: self._ia_chave(p) for p in com_chave}
+        total = self._ordem_com_externos(genero, externos)
+        primeiro = total[0]
         self.fala.falar("Enviando para %s. Aviso quando terminar." %
-                        (meta.nome if meta is not None else
-                         cat_ia.PROVEDORES[com_chave[0]].nome),
+                        (externos[primeiro].nome if primeiro in externos else
+                         cat_ia.PROVEDORES[primeiro].nome),
                         interromper=True)
 
         def trabalho():
             try:
                 r, erro = servico_ia.executar_em_ordem(
-                    genero, caminho, com_chave, chaves.get, modelos,
-                    perfil, meta=meta), None
+                    genero, caminho, total, chaves.get, modelos,
+                    perfil, externos=externos), None
             except ErroIA as e:
                 r, erro = None, e.texto
             except Exception:
@@ -9333,7 +9342,8 @@ class Janela(wx.Frame):
 
     # ---- redigir, resumir e corrigir textos
     def _ia_texto(self, operacao, texto, pronto, contexto="",
-                  tom="natural", destino=prompts_ia.IDIOMA):
+                  tom="natural", destino=prompts_ia.IDIOMA,
+                  tarefa=cat_ia.TEXTO):
         """Manda o texto (e, ao redigir, o final da conversa como contexto)
         aos provedores da tarefa "texto", na ordem escolhida. `pronto(r)`
         roda na janela com o Resultado."""
@@ -9346,13 +9356,13 @@ class Janela(wx.Frame):
                             interromper=True)
             return
         ordem = [p for p in (self.cfg.get("ia_ordem") or {}).get(
-            cat_ia.TEXTO, []) if cat_ia.aceita(p, "texto")]
+            tarefa, []) if cat_ia.aceita(p, "texto")]
         if not ordem:
             bipe("erro")
             self.fala.falar(
                 "Marque e ordene os provedores para %s em Configurações, "
                 "Inteligência artificial." %
-                cat_ia.NOMES_DE_TAREFA[cat_ia.TEXTO].lower(),
+                cat_ia.NOMES_DE_TAREFA[tarefa].lower(),
                 interromper=True)
             self._configuracoes("Inteligência artificial")
             return
@@ -9489,11 +9499,14 @@ class Janela(wx.Frame):
         return escolhido
 
     def _bot_para_traduzir(self):
-        """(provedor, @nome) do bot tradutor se a opcao "Traduzir primeiro
-        por um bot do Telegram" esta marcada, ha um @nome e uma conta do
-        Telegram conectada; senao None."""
+        """(provedor, @nome) do bot tradutor se ele esta marcado na lista
+        de provedores de traducao, ha um @nome e uma conta do Telegram
+        conectada; senao None."""
+        from telezapp.nucleo.ia import externos
         bot = (self.cfg.get("ia_bot_traducao_nome") or "").strip()
-        if not self.cfg.get("ia_bot_traduzir") or not bot:
+        marcado = externos.TRADUCAO in (self.cfg.get("ia_ordem") or {}).get(
+            cat_ia.TRADUCAO, [])
+        if not marcado or not bot:
             return None
         prov = self._conta_para_bot()
         if prov is None or not hasattr(prov, "perguntar_bot_texto"):
@@ -9565,7 +9578,7 @@ class Janela(wx.Frame):
 
         def pelos_provedores():
             self._ia_texto(prompts_ia.TRADUZIR, original, pronto,
-                           destino=destino)
+                           destino=destino, tarefa=cat_ia.TRADUCAO)
         if not self._traduzir_por_bot(original, destino, pronto,
                                       pelos_provedores):
             pelos_provedores()
@@ -9589,7 +9602,7 @@ class Janela(wx.Frame):
 
         def pelos_provedores():
             self._ia_texto(prompts_ia.TRADUZIR, texto, pronto,
-                           destino=destino)
+                           destino=destino, tarefa=cat_ia.TRADUCAO)
         if not self._traduzir_por_bot(texto, destino, pronto,
                                       pelos_provedores):
             pelos_provedores()
@@ -9638,7 +9651,8 @@ class Janela(wx.Frame):
 
     def _ia_tem_provedor(self, genero):
         """Ha provedor marcado e com chave para este genero?"""
-        return bool(self._provedores_do_genero(genero))
+        return bool(self._provedores_do_genero(genero)
+                    or self._externos_do_genero(genero))
 
     def _provedores_do_genero(self, genero):
         ordem = (self.cfg.get("ia_ordem") or {}).get(
@@ -10082,7 +10096,7 @@ class Janela(wx.Frame):
             return
         grupos_ids = set()
 
-        def buscar(conta_id, texto, modo="tudo"):
+        def buscar(conta_id, texto, modo="tudo", ordem="alfabetica"):
             conversas = [c for c in self.indice.values()
                          if c.conta_id == conta_id]
             contatos_ = self.banco.contatos(conta_id)
@@ -10105,7 +10119,11 @@ class Janela(wx.Frame):
                     texto, conversas, sem_conversa,
                     so_com_conversa=modo == "conversas")
             grupos_ids.update(g[0] for g in grupos)
-            return pessoas + grupos
+
+            def data_de(id_):
+                c = self.indice.get((conta_id, id_))
+                return c.data if c is not None else None
+            return nm.ordenar(pessoas + grupos, ordem, data_de)
         escolha = contatos.dialogo_nova_mensagem(self, contas, buscar,
                                                  com_modo=True)
         if escolha is None:
@@ -10153,56 +10171,6 @@ class Janela(wx.Frame):
                     return p
         return None
 
-    # O que se pede a Meta AI (ela le portugues; pedidos curtos)
-    PEDIDOS_META_AI = {
-        "audio": "Transcreva este áudio palavra por palavra, sem "
-                 "comentários e sem resumir. Só a transcrição.",
-        "imagem": "Descreva esta imagem em detalhes para uma pessoa cega: "
-                  "o que aparece, as cores, as pessoas e todo texto escrito "
-                  "nela.",
-        "figurinha": "Descreva esta figurinha para uma pessoa cega, com o "
-                     "texto escrito nela, se houver.",
-        "quadros": "Estes são quadros de um vídeo, em ordem, da esquerda "
-                   "para a direita e de cima para baixo. Descreva o vídeo "
-                   "para uma pessoa cega.",
-    }
-
-    def _meta_ai_para(self, genero):
-        """O executor da Meta AI (roda fora da janela) se a opcao "Tentar
-        primeiro pela Meta AI" esta marcada, o genero serve e ha uma conta
-        do WhatsApp conectada; senao None."""
-        if not self.cfg.get("ia_meta_primeiro") or \
-                genero not in ("audio", "imagem", "figurinha", "video"):
-            return None
-        prov = self._conta_para_meta_ai()
-        if prov is None:
-            return None
-
-        def executar(midia, instrucoes, pergunta):
-            voz = midia.genero == "audio"
-            tipo = "quadros" if midia.nome == "quadros.jpg" else midia.genero
-            ext = os.path.splitext(midia.nome)[1] or {
-                "audio": ".ogg", "imagem": ".jpg",
-                "figurinha": ".webp"}.get(midia.genero, ".bin")
-            caminho = os.path.join(config.pasta_temporaria(),
-                                   "meta-ai-%d%s" % (time.time() * 1000, ext))
-            with open(caminho, "wb") as f:
-                f.write(midia.dados)
-            try:
-                return prov.perguntar_meta_ai(
-                    caminho, voz, self.PEDIDOS_META_AI.get(
-                        tipo, self.PEDIDOS_META_AI["imagem"]))
-            except RuntimeError as e:
-                raise ErroIA("tempo" if "tempo" in str(e) else "provedor",
-                             "Meta AI: %s." % e)
-            finally:
-                try:
-                    os.remove(caminho)
-                except OSError:
-                    pass
-        executar.nome = "Meta AI"
-        return executar
-
     def _conta_para_bot(self):
         """O provedor de uma conta do Telegram conectada, ou None."""
         if self.contas is None:
@@ -10216,11 +10184,11 @@ class Janela(wx.Frame):
         return None
 
     def _bot_telegram_para(self, genero):
-        """O executor do bot do Telegram (roda fora da janela) se a opcao
-        "Tentar primeiro por um bot do Telegram" esta marcada, ha um @nome e
-        uma conta do Telegram conectada; senao None."""
+        """O executor do bot do Telegram (roda fora da janela) se ha um @nome
+        e uma conta do Telegram conectada; senao None. Quem o liga e estar
+        marcado na lista de provedores."""
         bot = (self.cfg.get("ia_bot_nome") or "").strip()
-        if not self.cfg.get("ia_bot_primeiro") or not bot or \
+        if not bot or \
                 genero not in ("audio", "imagem", "figurinha", "video"):
             return None
         prov = self._conta_para_bot()
@@ -10250,10 +10218,91 @@ class Janela(wx.Frame):
         executar.video_inteiro = True
         return executar
 
-    def _externo_para(self, genero):
-        """Quem tenta antes dos provedores: o bot do Telegram, senao a Meta
-        AI (cada um so se estiver marcado e puder)."""
-        return self._bot_telegram_para(genero) or self._meta_ai_para(genero)
+    def _bot_whatsapp_para(self, genero):
+        """O executor do bot do WhatsApp (roda fora da janela) se ha um
+        numero e uma conta do WhatsApp conectada; senao None. Quem o liga e
+        estar marcado na lista de provedores."""
+        numero = (self.cfg.get("ia_bot_whatsapp_numero") or "").strip()
+        if not numero or \
+                genero not in ("audio", "imagem", "figurinha", "video"):
+            return None
+        prov = self._conta_para_meta_ai()
+        if prov is None or not hasattr(prov, "perguntar_bot"):
+            return None
+
+        def executar(midia, instrucoes, pergunta):
+            ext = os.path.splitext(midia.nome)[1] or {
+                "audio": ".ogg", "imagem": ".jpg", "figurinha": ".webp",
+                "video": ".mp4"}.get(midia.genero, ".bin")
+            caminho = os.path.join(config.pasta_temporaria(),
+                                   "bot-wa-%d%s" % (time.time() * 1000, ext))
+            with open(caminho, "wb") as f:
+                f.write(midia.dados)
+            try:
+                return prov.perguntar_bot(numero, caminho,
+                                          midia.genero == "audio")
+            except RuntimeError as e:
+                raise ErroIA("tempo" if "tempo" in str(e) else "provedor",
+                             "Bot do WhatsApp: %s." % e)
+            finally:
+                try:
+                    os.remove(caminho)
+                except OSError:
+                    pass
+        executar.nome = "Bot do WhatsApp (%s)" % numero
+        executar.video_inteiro = True
+        return executar
+
+    def _externos_do_genero(self, genero):
+        """{chave: executor} dos bots que estao na lista de
+        provedores deste tipo de conteudo e com conta para usar."""
+        from telezapp.nucleo.ia import externos
+        tarefa = cat_ia.TAREFA_DO_GENERO[genero]
+        ordem = (self.cfg.get("ia_ordem") or {}).get(tarefa, [])
+        quem = {externos.TELEGRAM: self._bot_telegram_para,
+                externos.WHATSAPP: self._bot_whatsapp_para}
+        achados = {}
+        for chave in ordem:
+            if chave in quem and chave not in achados:
+                executor = quem[chave](genero)
+                if executor is not None:
+                    achados[chave] = executor
+        return achados
+
+    def _ordem_com_externos(self, genero, externos):
+        """A ordem da lista deste conteudo: os provedores com chave e os
+        externos que valem, cada um na sua posicao."""
+        ordem = (self.cfg.get("ia_ordem") or {}).get(
+            cat_ia.TAREFA_DO_GENERO[genero], [])
+        return [p for p in ordem if p in externos or
+                (cat_ia.aceita(p, genero) and self._ia_tem(p))]
+
+    def _migrar_bots_para_as_listas(self):
+        """Uma vez: quem ja usava os bots (antigas opcoes "Tentar primeiro
+        por...", lidas do arquivo) os ganha nas listas, na frente, como
+        antes."""
+        from telezapp.nucleo.ia import externos
+
+        def ligado(c):
+            return bool(self.cfg.dados.get(externos.OPCAO_LIGA[c]))
+        if not self.cfg.get("ia_bots_nas_listas"):
+            novo = externos.migrar(self.cfg.get("ia_ordem"), ligado)
+            if novo is not None:
+                self.cfg.set("ia_ordem", novo)
+            self.cfg.set("ia_bots_nas_listas", True)
+        if not self.cfg.get("ia_traducao_na_lista"):
+            # a traducao ganha lista propria: leva o bot e os provedores de
+            # texto que ja estavam ligados
+            ordens = {t: list(v) for t, v in
+                      (self.cfg.get("ia_ordem") or {}).items()}
+            ordens[cat_ia.TEXTO] = [c for c in ordens.get(cat_ia.TEXTO, [])
+                                    if c != externos.TRADUCAO]
+            if not ordens.get(cat_ia.TRADUCAO):
+                ordens[cat_ia.TRADUCAO] = list(ordens[cat_ia.TEXTO])
+            novo = externos.migrar(ordens, ligado, (externos.TRADUCAO,))
+            self.cfg.set("ia_ordem", {t: v for t, v in
+                                      (novo or ordens).items() if v})
+            self.cfg.set("ia_traducao_na_lista", True)
 
     def _conversa_com_meta_ai(self):
         """Abre (ou comeca) a conversa com a Meta AI numa conta do WhatsApp
@@ -10569,8 +10618,11 @@ class Janela(wx.Frame):
         if self.resposta_a is not None and autor is None:
             autor = "você" if self.resposta_a.minha else (
                 self.resposta_a.autor or "mensagem")
+        conv = self.indice.get(self.atual) if self.atual else None
         texto = ("Respondendo a %s. Digite sua resposta" % autor) \
-            if autor else "Digite sua mensagem"
+            if autor else ("Escreva para %s" % conv.nome
+                           if conv is not None and conv.nome
+                           else "Digite sua mensagem")
         if self.editando is not None:
             texto = "Editando sua mensagem. %s salva e Esc cancela" % \
                 self._tecla_de_enviar()
