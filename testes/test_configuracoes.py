@@ -262,7 +262,8 @@ def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
                       "falar_voz_enviada", "confirmar_envio",
                       "falar_reacoes", "falar_descricoes",
                       "falar_quantas_no_filtro",
-                      "falar_aviso_estado_celular"}
+                      "falar_aviso_estado_celular",
+                      "falar_fim_da_busca_sozinha"}
     assert "avisar_chamadas_whatsapp" not in {   # sem conta, nao aparece
         o.chave for o in mod.opcoes("Mídias")}
     mod.cfg.salvar_conta({"id": "t1", "servico": "telegram"})

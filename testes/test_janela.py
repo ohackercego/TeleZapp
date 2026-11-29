@@ -782,6 +782,7 @@ def test_enter_em_voz_toca_sem_janela_pausa_e_esc_para(jm_midia, monkeypatch):
 def test_esc_na_caixa_para_o_audio_primeiro_e_so_depois_sai(
         jm_midia, monkeypatch):
     j = jm_midia
+    j.cfg.set("esc_para_audio", "janela")
     MotorFalso.criados = []
     monkeypatch.setattr(jm, "Reprodutor", MotorFalso)
     monkeypatch.setattr(jm.wx, "CallLater", lambda *a, **k: None,
@@ -799,13 +800,31 @@ def test_esc_na_caixa_para_o_audio_primeiro_e_so_depois_sai(
     assert wx_falso._foco[0] is not j.caixa
 
 
+def test_esc_so_na_lista_nao_para_o_audio_na_caixa(jm_midia, monkeypatch):
+    j = jm_midia
+    MotorFalso.criados = []
+    monkeypatch.setattr(jm, "Reprodutor", MotorFalso)
+    monkeypatch.setattr(jm.wx, "CallLater", lambda *a, **k: None,
+                        raising=False)
+    assert j.cfg.get("esc_para_audio") == "lista"      # de fabrica
+    j.b.publicar(ev.MensagensCarregadas("t1", "10", [voz("5")]))
+    j.midias.prontas[("t1", "10", "5")] = "/p/5.ogg"
+    selecionar(j, "5")
+    j._char_hook(Tecla(wx_falso.WXK_RETURN))
+    motor = MotorFalso.criados[0]
+    j.caixa.SetFocus()
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE))     # sai da caixa, som continua
+    assert not motor.fechado and j.audio is not None
+    assert wx_falso._foco[0] is not j.caixa
+
+
 def test_esc_com_a_opcao_desligada_nunca_para_o_audio(jm_midia, monkeypatch):
     j = jm_midia
     MotorFalso.criados = []
     monkeypatch.setattr(jm, "Reprodutor", MotorFalso)
     monkeypatch.setattr(jm.wx, "CallLater", lambda *a, **k: None,
                         raising=False)
-    j.cfg.set("esc_para_audio", False)
+    j.cfg.set("esc_para_audio", "nunca")
     j.b.publicar(ev.MensagensCarregadas("t1", "10", [voz("5")]))
     j.midias.prontas[("t1", "10", "5")] = "/p/5.ogg"
     selecionar(j, "5")

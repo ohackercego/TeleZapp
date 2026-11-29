@@ -7269,10 +7269,10 @@ class Janela(wx.Frame):
                     self._sair_selecao(self.lista_msgs)
                     return
                 if self.atual is not None and self.audio is not None and \
-                        self.cfg.get("esc_para_audio"):
-                    # com a opcao ligada, o primeiro Esc so para o som; o
-                    # seguinte faz o que seria feito aqui (sair da caixa,
-                    # fechar a conversa, cancelar download etc.)
+                        self._esc_para_o_audio_aqui(foco):
+                    # o primeiro Esc so para o som; o seguinte faz o que
+                    # seria feito aqui (sair da caixa, fechar a conversa,
+                    # cancelar download etc.)
                     self._parar_audio()
                     return
                 if foco is self.caixa or foco in self.botoes_envio:
@@ -7317,6 +7317,22 @@ class Janela(wx.Frame):
             log.error("erro no teclado:\n%s", traceback.format_exc())
             return
         evt.Skip()
+
+    def _esc_para_o_audio_aqui(self, foco):
+        """O Esc para o audio tocando sem janela neste foco? Depende da
+        opcao: so na lista de mensagens (e nos botoes depois dela), em
+        qualquer parte da janela, ou nunca. Valores antigos True/False
+        valem como janela/nunca."""
+        modo = self.cfg.get("esc_para_audio")
+        if modo is True:
+            modo = "janela"
+        elif modo is False:
+            modo = "nunca"
+        if modo == "janela":
+            return True
+        if modo == "nunca":
+            return False
+        return foco is self.lista_msgs or foco in self._botoes_de_contexto()
 
     def _enter_na_caixa(self):
         """O Enter chegou ao controle (o leitor de tela o viu). Por padrao

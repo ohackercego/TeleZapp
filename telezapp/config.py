@@ -791,13 +791,14 @@ OPCOES = (
           "com internet. Desmarcada, só a busca que você pede em Buscar "
           "mensagens que faltam no celular."),
     Opcao("falar_fim_da_busca_sozinha",
-          "Falar quando a busca sozinha de mensagens terminar", "Mensagens",
+          "Falar quando a busca sozinha de mensagens terminar", "Interface",
           True,
           "Ao reconectar, o TeleZapp busca no celular as mensagens que "
           "faltam, uma conversa de cada vez. Marcada, ele fala quando a "
           "busca acaba em todas as conversas, dizendo quantas mensagens "
           "encontrou ou que não faltava nenhuma. Desmarcada, o aviso "
-          "aparece só na barra de status e no registro.",),
+          "aparece só na barra de status e no registro.",
+          grupo="Conteúdo falado"),
     Opcao("compartilhar_uso",
           "Compartilhar informações de uso com o desenvolvedor", "Avançado",
           False,
@@ -1089,18 +1090,23 @@ OPCOES = (
     Opcao("audio_janela", "Ao tocar um áudio ou mensagem de voz", "Mídias",
           "sem",
           "Só tocar começa a tocar sem abrir janela: Enter de novo pausa e "
-          "continua, e Esc para quando a opção Esc para o áudio em "
-          "reprodução está marcada. O player em janela tem avançar, "
+          "continua, e Esc para o áudio conforme a opção Esc para o "
+          "áudio em reprodução. O player em janela tem avançar, "
           "voltar e posição.",
           (("sem", "Só tocar, sem janela"),
            ("janela", "Abrir a janela do player")),
           grupo="Reprodução de áudio"),
-    Opcao("esc_para_audio", "Esc para o áudio em reprodução", "Mídias", True,
+    Opcao("esc_para_audio", "Esc para o áudio em reprodução", "Mídias",
+          "lista",
           "Com um áudio ou mensagem de voz tocando sem janela, o primeiro "
-          "Esc para o áudio em qualquer ponto da janela; o Esc seguinte faz "
-          "o que faria normalmente, como sair da conversa. Desmarcada, o "
-          "Esc volta a apenas sair da conversa (ou cancelar o que estiver "
-          "pendente), sem parar o áudio.",
+          "Esc para o áudio e o seguinte faz o que faria normalmente, como "
+          "sair da conversa. Só na lista de mensagens: vale na lista e nos "
+          "botões depois dela. Em qualquer parte da janela: vale também na "
+          "caixa de texto, na lista de conversas e nos outros campos. "
+          "Nunca: o Esc não para o áudio.",
+          (("lista", "Só na lista de mensagens"),
+           ("janela", "Em qualquer parte da janela"),
+           ("nunca", "Nunca")),
           grupo="Reprodução de áudio"),
     Opcao("enter_audio", "O que o Enter faz numa mensagem de voz ou áudio", "Mídias",
           "abrir", "O que o Enter faz numa mensagem de voz ou áudio. "
@@ -1140,7 +1146,7 @@ OPCOES = (
           "mensagens que não são áudio. Só os seguidos: toca os áudios um "
           "depois do outro e para na primeira mensagem que não for áudio, "
           "como um texto ou uma foto. Baixa antes, se preciso. Esc para "
-          "quando a opção Esc para o áudio em reprodução está marcada.",
+          "o áudio conforme a opção Esc para o áudio em reprodução.",
           (("sim", "Tocar todos os áudios da conversa em sequência"),
            ("bloco", "Tocar só os áudios seguidos, até uma mensagem que "
                      "não seja áudio"),
