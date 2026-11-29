@@ -15,7 +15,7 @@ from telezapp import config
 from telezapp.nucleo import modelos as m
 
 EXTENSAO_PADRAO = {m.FOTO: ".jpg", m.VIDEO: ".mp4", m.VOZ: ".ogg",
-                   m.AUDIO: ".ogg", m.DOCUMENTO: ".bin",
+                   m.AUDIO: ".ogg", m.DOCUMENTO: "",
                    m.FIGURINHA: ".webp"}
 BAIXAVEIS = tuple(EXTENSAO_PADRAO)
 
@@ -109,16 +109,20 @@ def copia_para_colar(msg, caminho):
 def extensao(mime, tipo, nome=""):
     """Extensao (com ponto) pelo nome do arquivo, pelo tipo MIME ou pelo
     tipo da mensagem."""
-    ext = os.path.splitext(nome or "")[1].lower()
-    if ext and len(ext) <= 8:
+    # o nome como veio, do mesmo jeito que `caminho_base` o limpa: se tem
+    # extensao, qualquer que seja, e ela que vale (".nvda-addon" etc.)
+    ext = os.path.splitext(_limpo(nome))[1].lower()
+    if ext:
         return ext
     mime = (mime or "").split(";")[0].strip().lower()
     if mime == "audio/ogg" or "opus" in mime:
         return ".ogg"
     if mime == "image/jpeg":
         return ".jpg"
-    ext = mimetypes.guess_extension(mime) if mime else None
-    return ext or EXTENSAO_PADRAO.get(tipo, ".bin")
+    # "application/octet-stream" (qualquer coisa) nao diz nada: sem ".bin"
+    ext = mimetypes.guess_extension(mime) if mime and \
+        mime != "application/octet-stream" else None
+    return ext or EXTENSAO_PADRAO.get(tipo, "")
 
 
 def com_extensao(base, ext):
@@ -129,7 +133,7 @@ def guardar_enviada(msg, origem, mover=False):
     """Deixa uma copia (ou move, se for temporario) do arquivo enviado na
     pasta da conversa, para a pessoa poder abri-lo depois sem baixar."""
     destino = com_extensao(caminho_base(msg),
-                           os.path.splitext(origem)[1].lower() or ".bin")
+                           os.path.splitext(origem)[1].lower())
     if os.path.abspath(origem) != os.path.abspath(destino):
         if mover:
             shutil.move(origem, destino)

@@ -90,9 +90,12 @@ class Provedor(ABC):
         """Busca as ultimas mensagens -> MensagensCarregadas."""
 
     @abstractmethod
-    def enviar_texto(self, conversa_id, texto, resposta_a="", mencoes=None):
+    def enviar_texto(self, conversa_id, texto, resposta_a="", mencoes=None,
+                     encaminhada=False):
         """Envia -> MensagemNova(enviada_daqui=True) ou EnvioFalhou.
-        `mencoes`: quem foi mencionado com @ (ver nucleo.mencoes)."""
+        `mencoes`: quem foi mencionado com @ (ver nucleo.mencoes).
+        `encaminhada`: vai com o rotulo de encaminhada, onde o servico tem
+        (WhatsApp; um reenvio comum no Telegram nao tem rotulo)."""
 
     @abstractmethod
     def marcar_como_lida(self, conversa_id):
@@ -155,7 +158,7 @@ class Provedor(ABC):
         (a marca de ouvida tambem aparece no celular)."""
 
     def enviar_arquivo(self, conversa_id, anexo, legenda="", resposta_a="",
-                       mencoes=None):
+                       mencoes=None, encaminhada=False):
         """Envia foto, video, audio, documento ou nota de voz (`anexo`, ver
         midia.envio), citando a mensagem `resposta_a` quando houver e com as
         `mencoes` (ver nucleo.mencoes) da legenda. Volta na hora; o upload
@@ -569,6 +572,14 @@ class Provedor(ABC):
     PODE_ENVIAR_CONTATOS = False
     # o servico guarda a mensagem e a envia na hora marcada (Telegram)
     PODE_AGENDAR = False
+
+    # o servico reencaminha a mensagem original, com o rotulo dele (Telegram)
+    PODE_ENCAMINHAR_ORIGINAL = False
+
+    def encaminhar_original(self, conversa_id, origem_conversa_id, msg_id):
+        """Encaminha a mensagem `msg_id` de `origem_conversa_id` (da mesma
+        conta) para `conversa_id`, pelo recurso do proprio servico."""
+        raise NotImplementedError
 
     def agendar_texto(self, conversa_id, texto, quando, resposta_a="",
                       mencoes=None):

@@ -241,12 +241,20 @@ def test_atalhos_lista_filtra_pela_busca(mod):
     assert [a.chave for a, _ in mod.atalhos_lista("")] == ["a", "b"]
 
 
+def test_atalhos_categorias_sem_registro_e_na_ordem(mod):
+    assert mod.atalhos_categorias() == []
+    mod.registro = _registro()
+    mod.registro.registrar("g", "&Gama", "Geral")
+    assert mod.atalhos_categorias() == ["Mensagens", "Geral"]
+
+
 def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
     cats = categorias()
     assert "Avisos" not in cats and "Leitura" not in cats
     assert "Escrita" not in cats
     assert "Interface" in cats and "Mensagens" in cats
-    assert mod.grupos("Interface") == ["Conteúdo falado", "Confirmações"]
+    assert mod.grupos("Interface") == ["Conteúdo falado", "Confirmações",
+                                      "Navegador interno"]
     falado = {o.chave for o in mod.opcoes_do_grupo("Interface",
                                                    "Conteúdo falado")}
     assert falado == {"falar_novas", "falar_novas_outras_conversas",
@@ -254,7 +262,8 @@ def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
                       "falar_voz_enviada", "confirmar_envio",
                       "falar_reacoes", "falar_descricoes",
                       "falar_quantas_no_filtro",
-                      "falar_aviso_estado_celular"}
+                      "falar_aviso_estado_celular",
+                      "falar_fim_da_busca_sozinha"}
     assert "avisar_chamadas_whatsapp" not in {   # sem conta, nao aparece
         o.chave for o in mod.opcoes("Mídias")}
     mod.cfg.salvar_conta({"id": "t1", "servico": "telegram"})
@@ -265,8 +274,10 @@ def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
     assert soltas == {"status_no_titulo",
                       "ocultar_contatos_duplicados", "manter_posicao_fixadas",
                       "trazer_contatos_ao_abrir", "tamanho_letra",
-                      "navegador_lembrar_sites", "abrir_links_em",
                       "abrir_links_navegador"}
+    assert {o.chave for o in mod.opcoes_do_grupo(
+        "Interface", "Navegador interno")} == {
+        "abrir_links_em", "navegador_lembrar_sites"}
     assert "compartilhar_uso" in {o.chave for o in mod.opcoes("Avançado")}
     assert "como_me_chamar" in {o.chave for o in mod.opcoes("Mensagens")}
     assert "prioridade_abertura" in {o.chave for o in mod.opcoes("Sistema")}

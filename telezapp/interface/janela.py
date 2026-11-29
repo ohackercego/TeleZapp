@@ -24,9 +24,11 @@ import wx
 from telezapp import (GRUPO_DE_SUPORTE, NOME, PAGINA_DO_PROJETO, VERSAO,
                       config)
 from telezapp.acessibilidade.fala import (Fala, intervalo_do_tom_de_chamada,
-                                          INTERVALO_TOQUE_MS, bipe,
+                                          INTERVALO_TOQUE_MS,
+                                          PAUSA_ENTRE_TOQUES_MS, bipe,
                                           definir_sem_cortar, definir_sons,
-                                          definir_tom_de_chamada)
+                                          definir_tom_de_chamada,
+                                          duracao_do_som)
 from telezapp.interface import colagem, dialogos, robos, visualizadores
 from telezapp.interface import salvar as ui_salvar
 from telezapp.nucleo import agendamento as ag_nucleo
@@ -222,7 +224,9 @@ TEXTO_PERGUNTA_USO = (
     "Windows, o leitor de tela, quantas contas de cada serviço, uma faixa da "
     "quantidade de conversas, os recursos experimentais ligados, o tempo que "
     "o programa levou para abrir e para atualizar as conversas, e o nome e o "
-    "tempo das ações que demoraram ou deram erro. Também vão dados técnicos: "
+    "tempo das ações que demoraram ou deram erro, e quantas vezes a janela "
+    "ficou sem responder por mais de 0,2 s (só a contagem e o pior tempo). "
+    "Também vão dados técnicos: "
     "quedas de conexão e a causa, quantos avisos e erros o registro teve (só "
     "a contagem por módulo), se o banco de conversas estava inteiro ao abrir "
     "e a faixa do tamanho dele, se a vez anterior terminou sem fechar e as "
@@ -249,6 +253,7 @@ def seguro(funcao):
     que o leitor de tela sente como "pensando")."""
     def interno(*args, **kwargs):
         inicio = time.perf_counter()
+        espera = uso.espera_acumulada()
         try:
             return funcao(*args, **kwargs)
         except Exception:
@@ -256,13 +261,73 @@ def seguro(funcao):
                       traceback.format_exc())
             uso.registrar_erro(funcao.__name__)
         finally:
-            gasto = time.perf_counter() - inicio
+            # sem o tempo em que um menu ou uma janela ficou aberta
+            # esperando a pessoa
+            gasto = uso.tempo_de_trabalho(inicio, espera)
             if gasto > LIMITE_LENTO_S:
                 log.warning("lento: %s demorou %.2f s", funcao.__name__,
                             gasto)
                 uso.registrar_lento(funcao.__name__, gasto)
     interno.__name__ = funcao.__name__
     return interno
+
+
+_espera_contada = False
+
+
+def _contar_espera_da_pessoa():
+    """Menus de contexto e janelas modais só voltam quando a pessoa escolhe:
+    esse tempo não é do programa e sai da medida dos tratadores (uso.py).
+    Troca os métodos do wx uma única vez, para valer em todo o programa."""
+    global _espera_contada
+    if _espera_contada:
+        return
+    _espera_contada = True
+
+    def envolver(original):
+        def com_espera(self, *args, **kwargs):
+            with uso.esperando():
+                return original(self, *args, **kwargs)
+        com_espera._conta_espera = True
+        com_espera.__name__ = getattr(original, "__name__", "espera")
+        return com_espera
+    for classe, metodo in ((getattr(wx, "Dialog", None), "ShowModal"),
+                           (getattr(wx, "Window", None), "PopupMenu")):
+        original = getattr(classe, metodo, None)
+        if original is not None:
+            setattr(classe, metodo, envolver(original))
+    for nome in ("MessageBox", "GetTextFromUser", "GetPasswordFromUser",
+                 "GetSingleChoice", "GetSingleChoiceIndex",
+                 "GetNumberFromUser"):
+        original = getattr(wx, nome, None)
+        if original is None:
+            continue
+
+        def funcao(*args, __o=original, **kwargs):
+            with uso.esperando():
+                return __o(*args, **kwargs)
+        funcao.__name__ = nome
+        setattr(wx, nome, funcao)
+
+
+class RelogioDePulso(wx.Timer):
+    """Bate na thread da janela; o atraso das batidas é o tempo que a janela
+    ficou sem responder (uso.Pulso)."""
+    def __init__(self):
+        super().__init__()
+        self._pulso = uso.Pulso()
+
+    def Notify(self):
+        try:
+            atraso = self._pulso.bater()
+            if atraso:
+                log.warning("janela travada por %.2f s", atraso)
+        except Exception:
+            pass
+
+    def iniciar(self):
+        self._pulso = uso.Pulso()
+        self.Start(int(uso.PULSO_S * 1000))
 
 
 def emoji_falado(simbolo):
@@ -735,6 +800,9 @@ class Janela(wx.Frame):
         #                               de voz ou live em andamento
         self._gravacao_rapida = None  # {"gravador", "origem"} gravando por atalho
         self._tempo_gravacao_titulo = None   # (segundos, pausada) no titulo
+        _contar_espera_da_pessoa()
+        self._pulso = RelogioDePulso()     # mede as travadas da janela
+        wx.CallAfter(self._pulso.iniciar)  # só com o laço de eventos rodando
         self._timer_titulo_gravacao = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._tick_titulo_gravacao)
         self._busca_global_volta = None   # {"estado", "chave"}: Esc volta a ela
@@ -1030,6 +1098,10 @@ class Janela(wx.Frame):
         item(m_mid, "vel_escolher", "&Escolher a velocidade do áudio...")
         item(m_mid, "vel_passo",
              "Quanto a velocidade muda a cada &vez...")
+        item(m_mid, "volume_mais",
+             "Aumentar o volume das mensagens de voz em 5%")
+        item(m_mid, "volume_menos",
+             "Diminuir o volume das mensagens de voz em 5%")
         item(m_mid, "midias_limite",
              "&Tamanho máximo do download automático...")
         item(m_mid, "midias_confirmar",
@@ -1307,6 +1379,8 @@ class Janela(wx.Frame):
             "vel_normal": lambda e: self._aplicar_velocidade(1.0),
             "vel_escolher": lambda e: self._escolher_velocidade(),
             "vel_passo": lambda e: self._escolher_passo(),
+            "volume_mais": lambda e: self._mudar_volume(+5),
+            "volume_menos": lambda e: self._mudar_volume(-5),
             "midias_limite": lambda e: self._escolher_opcao(
                 "midias_limite_auto_mb"),
             "midias_confirmar": lambda e: self._escolher_opcao(
@@ -4430,9 +4504,18 @@ class Janela(wx.Frame):
         self._executar_encaminhamento(tarefas, len(escolhidos), pulados)
 
     def _enviar_um_item(self, prov, conversa_id, item):
+        rotulo = bool(self.cfg.get("rotulo_encaminhada"))
         try:
-            if item.tipo == "texto":
-                prov.enviar_texto(conversa_id, item.texto)
+            conta = getattr(getattr(prov, "conta", None), "id", None)
+            if rotulo and item.origem and conta == item.origem[0] and \
+                    getattr(prov, "PODE_ENCAMINHAR_ORIGINAL", False) and \
+                    "#" not in conversa_id and "#" not in item.origem[1]:
+                # mesma conta do Telegram: encaminha de verdade
+                prov.encaminhar_original(conversa_id, item.origem[1],
+                                         item.origem[2])
+            elif item.tipo == "texto":
+                prov.enviar_texto(conversa_id, item.texto,
+                                  encaminhada=rotulo)
             else:
                 try:
                     anexo = envio.preparar(
@@ -4444,7 +4527,8 @@ class Janela(wx.Frame):
                     # voz que nao e Ogg/Opus: segue como arquivo
                     anexo = envio.preparar(item.caminho,
                                            nome=item.nome_arquivo)
-                prov.enviar_arquivo(conversa_id, anexo, item.texto)
+                prov.enviar_arquivo(conversa_id, anexo, item.texto,
+                                    encaminhada=rotulo)
             return "ok", None
         except Exception as e:
             log.warning("encaminhar falhou: %r", e)
@@ -5903,9 +5987,10 @@ class Janela(wx.Frame):
             self.fala.falar(a.fala, interromper=True)
         toque = a.som in ("toque", "chamando")
         if a.som:
-            bipe(a.som, servico=self._servico_da_conta(c.conta_id))
+            servico = self._servico_da_conta(c.conta_id)
+            bipe(a.som, servico=servico)
             if toque:
-                self._repetir_toque(c, c.estado, a.som)
+                self._repetir_toque(c, c.estado, a.som, servico)
         self._atualizar_dialogo_chamada(c)
         if c.estado == ch.ENCERRADA:
             self.chamada = None
@@ -5933,14 +6018,26 @@ class Janela(wx.Frame):
         wx.CallLater(ch.ATRASO_DA_FALA_AO_ATENDER_MS
                      + ch.INTERVALO_DO_LEMBRETE_MS, lambda: lembrar(1))
 
-    def _repetir_toque(self, c, estado, som):
-        """Repete o som enquanto a chamada continua no mesmo estado."""
+    def _repetir_toque(self, c, estado, som, servico=""):
+        """Repete o toque enquanto a chamada continua no mesmo estado, so
+        depois de o som terminar (um arquivo escolhido pode ser longo). Uma so
+        cadeia por chamada: atualizar a janela nao acrescenta outra repeticao."""
+        anterior = getattr(self, "_timer_toque", None)
+        if anterior is not None:
+            anterior.Cancel()
+        self._timer_toque = None
+
         def de_novo():
+            self._timer_toque = None
             if self.chamada is c and c.estado == estado:
-                bipe(som, servico=self._servico_da_conta(c.conta_id))
-                self._repetir_toque(c, estado, som)
-        wx.CallLater(intervalo_do_tom_de_chamada() if som == "chamando"
-                     else INTERVALO_TOQUE_MS, de_novo)
+                bipe(som, servico=servico)
+                self._repetir_toque(c, estado, som, servico)
+
+        intervalo = (intervalo_do_tom_de_chamada() if som == "chamando"
+                     else INTERVALO_TOQUE_MS)
+        ms = max(intervalo, int(1000 * duracao_do_som(som, servico)
+                                + PAUSA_ENTRE_TOQUES_MS))
+        self._timer_toque = wx.CallLater(ms, de_novo)
 
     def _atualizar_dialogo_chamada(self, c):
         if self.dlg_chamada is not None and self.dlg_chamada.chamada is c:
@@ -7171,6 +7268,13 @@ class Janela(wx.Frame):
                 if foco is self.lista_msgs and self.modo_msg:
                     self._sair_selecao(self.lista_msgs)
                     return
+                if self.atual is not None and self.audio is not None and \
+                        self._esc_para_o_audio_aqui(foco):
+                    # o primeiro Esc so para o som; o seguinte faz o que
+                    # seria feito aqui (sair da caixa, fechar a conversa,
+                    # cancelar download etc.)
+                    self._parar_audio()
+                    return
                 if foco is self.caixa or foco in self.botoes_envio:
                     self._sair_da_caixa()
                     return
@@ -7178,7 +7282,6 @@ class Janela(wx.Frame):
                         foco in self._botoes_de_contexto():
                     # nos botoes depois da lista, o mesmo que na lista
                     if not self._cancelar_download() and \
-                            not self._parar_audio() and \
                             not self._voltar_da_respondida():
                         self._esc_da_conversa()
                     return
@@ -7214,6 +7317,22 @@ class Janela(wx.Frame):
             log.error("erro no teclado:\n%s", traceback.format_exc())
             return
         evt.Skip()
+
+    def _esc_para_o_audio_aqui(self, foco):
+        """O Esc para o audio tocando sem janela neste foco? Depende da
+        opcao: so na lista de mensagens (e nos botoes depois dela), em
+        qualquer parte da janela, ou nunca. Valores antigos True/False
+        valem como janela/nunca."""
+        modo = self.cfg.get("esc_para_audio")
+        if modo is True:
+            modo = "janela"
+        elif modo is False:
+            modo = "nunca"
+        if modo == "janela":
+            return True
+        if modo == "nunca":
+            return False
+        return foco is self.lista_msgs or foco in self._botoes_de_contexto()
 
     def _enter_na_caixa(self):
         """O Enter chegou ao controle (o leitor de tela o viu). Por padrao
@@ -12876,6 +12995,7 @@ class Janela(wx.Frame):
         except FormatoNaoSuportado:
             return False
         motor.velocidade = self._velocidade()
+        motor.volume = self._volume() / 100.0
         motor.tocar()
         self.audio = (x.chave, motor)
         self._marcar_ouvida(x)
@@ -13079,6 +13199,21 @@ class Janela(wx.Frame):
     def _mudar_velocidade(self, direcao):
         self._aplicar_velocidade(vel.proxima(
             self._velocidade(), self._passo_velocidade(), direcao))
+
+    def _volume(self):
+        """0 e um volume valido (mudo), entao nao usar `or 100` aqui."""
+        valor = self.cfg.get("volume_reproducao")
+        return 100 if valor is None else int(valor)
+
+    def _mudar_volume(self, delta):
+        """Muda o volume de 5 em 5%, entre 0 e 100. Vale para o audio que ja
+        toca e fica guardado para as proximas mensagens e players."""
+        novo = max(0, min(100, self._volume() + delta))
+        self.cfg.set("volume_reproducao", novo)
+        if self.audio is not None:
+            self.audio[1].volume = novo / 100.0
+        texto = "Volume %d%%" % novo
+        wx.CallLater(150, lambda: self.fala.falar(texto, interromper=True))
 
     def _escolher_velocidade(self):
         valores = vel.valores(self._passo_velocidade())

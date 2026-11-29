@@ -1638,3 +1638,13 @@ Ele estranhou eu ter deixado itens para depois sem motivo técnico; não havia. 
 - Som de limite de lista no pacote Padrão: o arquivo estéreo da casa no lugar do bip mono (pedido dele, ao comparar com o SchefferMail).
 - Conversa por telefone no WhatsApp: título com número de 15 dígitos (provável LID tratado como telefone) corrigido em `confirmar_telefone`; ele já tinha visto o mesmo na sexta ou no sábado (20 ou 21/11) e não enviou a mensagem. Sem reprodução.
 - Telegram por telefone: `tg://resolve?phone=` abre só quem está nos contatos; não se importa contato para achar a pessoa.
+
+## Versão 2026.11.28.2 (28/11/2026): PRs do Tadeu e rótulo de encaminhada
+- Rótulo "Encaminhada" ao encaminhar (opção `rotulo_encaminhada`, ligada de fábrica): CONFIRMADO ao vivo pelo usuário em 28/11.
+- PR #107 (volume): CONFIRMADO ao vivo em 28/11 ("vídeos agora mantêm o volume definido no vídeo anterior"). #108 (toque), #109 (caixa Categoria dos atalhos) e #111 (Esc para o áudio) mesclados na main com ajustes e testes; sem teste ao vivo ainda.
+- PR #109 (caixa Categoria nos Atalhos): CONFIRMADO ao vivo pelo usuário em 28/11.
+- Esc para o áudio (PR #111): ele não gostou do Esc em qualquer parte da janela; a opção `esc_para_audio` virou 3 escolhas (lista, janela, nunca), padrão "só na lista". Sem teste ao vivo.
+- `falar_fim_da_busca_sozinha` movida para Interface, Conteúdo falado (pedido dele).
+- PR #108 (toque de chamada até o fim): ele não vai testar; vale o teste do Tadeu, o autor do PR.
+- Esc para o áudio com 3 escolhas (lista, janela, nunca): CONFIRMADO ao vivo pelo usuário em 28/11. Comentários postados nos PRs #107, #108, #109 e #111 do Tadeu com as ações tomadas; seguem abertos até a publicação.
+- Navegador interno, levar senhas e campos com a frase: ele configurou a frase, mas não testa em outro computador agora; muitos usuários da portátil levam o app entre computadores e o retorno virá deles. Sem teste ao vivo em outro computador.

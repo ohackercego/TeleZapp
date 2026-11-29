@@ -26,6 +26,7 @@ class ProvedorFalso:
 
     def __init__(self):
         self.pedidos = []
+        self.encaminhadas = []
         self.grupos = []
         self.erro_antigas = ""
 
@@ -51,15 +52,20 @@ class ProvedorFalso:
     def parar_presenca(self, cid):
         self.pedidos.append(("parar_presenca", cid))
 
-    def enviar_texto(self, cid, texto, resposta_a="", mencoes=None):
+    def enviar_texto(self, cid, texto, resposta_a="", mencoes=None,
+                     encaminhada=False):
         self.pedidos.append(("enviar", cid, texto, resposta_a))
         if mencoes:
             self.pedidos.append(("mencoes", cid, mencoes))
+        if encaminhada:
+            self.encaminhadas.append(cid)
 
     def enviar_arquivo(self, cid, anexo, legenda="", resposta_a="",
-                       mencoes=None):
+                       mencoes=None, encaminhada=False):
         self.pedidos.append(("arquivo", cid, anexo.tipo, anexo.nome,
                              legenda))
+        if encaminhada:
+            self.encaminhadas.append(cid)
         if resposta_a or mencoes:
             self.pedidos.append(("arquivo_com", cid, resposta_a, mencoes))
 
@@ -770,6 +776,62 @@ def test_enter_em_voz_toca_sem_janela_pausa_e_esc_para(jm_midia, monkeypatch):
     j._char_hook(Tecla(wx_falso.WXK_ESCAPE))   # para; a conversa continua
     assert motor.fechado and j.atual is not None and j.audio is None
     j._char_hook(Tecla(wx_falso.WXK_ESCAPE))   # agora fecha a conversa
+    assert j.atual is None
+
+
+def test_esc_na_caixa_para_o_audio_primeiro_e_so_depois_sai(
+        jm_midia, monkeypatch):
+    j = jm_midia
+    j.cfg.set("esc_para_audio", "janela")
+    MotorFalso.criados = []
+    monkeypatch.setattr(jm, "Reprodutor", MotorFalso)
+    monkeypatch.setattr(jm.wx, "CallLater", lambda *a, **k: None,
+                        raising=False)
+    j.b.publicar(ev.MensagensCarregadas("t1", "10", [voz("5")]))
+    j.midias.prontas[("t1", "10", "5")] = "/p/5.ogg"
+    selecionar(j, "5")
+    j._char_hook(Tecla(wx_falso.WXK_RETURN))
+    motor = MotorFalso.criados[0]
+    j.caixa.SetFocus()
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE))     # para o audio, nao sai
+    assert motor.fechado and j.audio is None
+    assert wx_falso._foco[0] is j.caixa
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE))     # agora sai da caixa
+    assert wx_falso._foco[0] is not j.caixa
+
+
+def test_esc_so_na_lista_nao_para_o_audio_na_caixa(jm_midia, monkeypatch):
+    j = jm_midia
+    MotorFalso.criados = []
+    monkeypatch.setattr(jm, "Reprodutor", MotorFalso)
+    monkeypatch.setattr(jm.wx, "CallLater", lambda *a, **k: None,
+                        raising=False)
+    assert j.cfg.get("esc_para_audio") == "lista"      # de fabrica
+    j.b.publicar(ev.MensagensCarregadas("t1", "10", [voz("5")]))
+    j.midias.prontas[("t1", "10", "5")] = "/p/5.ogg"
+    selecionar(j, "5")
+    j._char_hook(Tecla(wx_falso.WXK_RETURN))
+    motor = MotorFalso.criados[0]
+    j.caixa.SetFocus()
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE))     # sai da caixa, som continua
+    assert not motor.fechado and j.audio is not None
+    assert wx_falso._foco[0] is not j.caixa
+
+
+def test_esc_com_a_opcao_desligada_nunca_para_o_audio(jm_midia, monkeypatch):
+    j = jm_midia
+    MotorFalso.criados = []
+    monkeypatch.setattr(jm, "Reprodutor", MotorFalso)
+    monkeypatch.setattr(jm.wx, "CallLater", lambda *a, **k: None,
+                        raising=False)
+    j.cfg.set("esc_para_audio", "nunca")
+    j.b.publicar(ev.MensagensCarregadas("t1", "10", [voz("5")]))
+    j.midias.prontas[("t1", "10", "5")] = "/p/5.ogg"
+    selecionar(j, "5")
+    j._char_hook(Tecla(wx_falso.WXK_RETURN))
+    motor = MotorFalso.criados[0]
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE))     # na lista: fecha a conversa
+    assert not motor.fechado
     assert j.atual is None
 
 
@@ -1969,6 +2031,51 @@ def test_velocidade_vale_para_o_audio_que_esta_tocando(j):
     j._mudar_velocidade(-1)
     j._mudar_velocidade(-1)
     assert motor.velocidade == 0.75
+
+
+def test_volume_da_voz_muda_de_5_em_5_e_fica_guardado(j, monkeypatch):
+    monkeypatch.setattr(jm.wx, "CallLater", lambda ms, f, *a: f(*a),
+                        raising=False)
+    ditas = []
+    j.fala.falar = lambda t, interromper=False: ditas.append(t)
+
+    class Motor:
+        volume = 1.0
+
+    motor = Motor()
+    j.audio = (("t1", "10", "9"), motor)
+    j.cfg.set("volume_reproducao", 30)
+    j._mudar_volume(+5)
+    assert j.cfg.get("volume_reproducao") == 35
+    assert motor.volume == 0.35 and ditas[-1] == "Volume 35%"
+    j._mudar_volume(-5)
+    assert j.cfg.get("volume_reproducao") == 30 and motor.volume == 0.3
+    j.cfg.set("volume_reproducao", 0)
+    j._mudar_volume(-5)
+    assert j.cfg.get("volume_reproducao") == 0 and ditas[-1] == "Volume 0%"
+    j.cfg.set("volume_reproducao", 100)
+    j._mudar_volume(+5)
+    assert j.cfg.get("volume_reproducao") == 100 and motor.volume == 1.0
+
+
+def test_voz_nova_toca_com_o_volume_guardado(jm_midia, monkeypatch):
+    MotorFalso.criados = []
+    monkeypatch.setattr(jm, "Reprodutor", MotorFalso)
+    monkeypatch.setattr(jm.wx, "CallLater", lambda *a, **k: None,
+                        raising=False)
+    j = jm_midia
+    j.cfg.set("volume_reproducao", 30)
+    j.b.publicar(ev.MensagensCarregadas("t1", "10", [voz("5")]))
+    j.midias.prontas[("t1", "10", "5")] = "/p/5.ogg"
+    selecionar(j, "5")
+    j._char_hook(Tecla(wx_falso.WXK_RETURN))
+    assert MotorFalso.criados[0].volume == 0.3
+
+
+def test_atalhos_de_volume_nao_tem_tecla_padrao(j):
+    for chave in ("volume_mais", "volume_menos"):
+        assert chave in j.itens
+        assert j.atalhos.efetivo(chave) == ""
 
 
 def test_trocar_o_passo_leva_a_velocidade_ao_valor_permitido(j, monkeypatch):
@@ -3945,6 +4052,7 @@ def test_encaminhar_envia_para_as_conversas_escolhidas(j, monkeypatch):
     monkeypatch.setattr(je, "DialogoEncaminhar", Dialogo)
     j._encaminhar()
     assert ("enviar", "10", "oi", "") in j.contas.p.pedidos
+    assert "10" in j.contas.p.encaminhadas
 
 
 def test_encaminhar_midia_nao_baixada_avisa_e_nao_abre_o_dialogo(
@@ -8526,6 +8634,8 @@ def test_tom_de_chamada_feita_repete_pelo_tom_escolhido_e_o_toque_a_cada_3s(
     prazos = []
     monkeypatch.setattr(jm.wx, "CallLater",
                         lambda ms, f, *a: prazos.append(ms), raising=False)
+    # o toque do pacote de sons escolhido nao pode alterar o intervalo
+    monkeypatch.setattr(jm, "duracao_do_som", lambda tipo, servico="": 0.48)
     jm.definir_tom_de_chamada("europa")
     j._repetir_toque(object(), "chamando", "chamando")
     jm.definir_tom_de_chamada("eua")
@@ -8533,6 +8643,30 @@ def test_tom_de_chamada_feita_repete_pelo_tom_escolhido_e_o_toque_a_cada_3s(
     j._repetir_toque(object(), "tocando", "toque")
     jm.definir_tom_de_chamada("europa")
     assert prazos == [4000, 6000, 3000]
+
+
+def test_toque_espera_o_fim_do_som_e_nao_repete_duas_cadeias(j, monkeypatch):
+    timers = []
+
+    def call_later(ms, func, *args):
+        t = types.SimpleNamespace(ms=ms, cancelado=False)
+        t.Cancel = lambda: setattr(t, "cancelado", True)
+        timers.append(t)
+        return t
+
+    monkeypatch.setattr(jm.wx, "CallLater", call_later, raising=False)
+    monkeypatch.setattr(jm, "duracao_do_som", lambda tipo, servico="": 9.0)
+    j._repetir_toque(object(), "tocando", "toque", "whatsapp")
+    assert timers[0].ms == 9040          # 9 s de som + 40 ms de pausa
+
+    # Uma nova atualizacao da janela cancela o timer anterior.
+    j._repetir_toque(object(), "tocando", "toque", "whatsapp")
+    assert timers[0].cancelado and not timers[1].cancelado
+
+    # Som curto mantem o intervalo de fabrica.
+    monkeypatch.setattr(jm, "duracao_do_som", lambda tipo, servico="": 0.48)
+    j._repetir_toque(object(), "tocando", "toque")
+    assert timers[2].ms == jm.INTERVALO_TOQUE_MS
 
 
 def test_telefone_fora_do_whatsapp_diz_o_motivo_certo(j):
@@ -11540,3 +11674,42 @@ def test_em_chamada_cala_aviso_de_mensagem_nova_so_com_a_opcao(j, monkeypatch):
     c.minha = False
     j._ev_nova(ev.MensagemNova(c, conv))
     assert sons and ditas
+
+
+class _ProvedorQueEncaminha:
+    PODE_ENCAMINHAR_ORIGINAL = True
+
+    def __init__(self, conta_id):
+        self.conta = type("C", (), {"id": conta_id})()
+        self.feitos = []
+
+    def encaminhar_original(self, cid, origem, msg_id):
+        self.feitos.append(("original", cid, origem, msg_id))
+
+    def enviar_texto(self, cid, texto, resposta_a="", mencoes=None,
+                     encaminhada=False):
+        self.feitos.append(("texto", cid, texto, encaminhada))
+
+
+def test_rotulo_encaminhada_e_opcao_ligada_de_fabrica(j):
+    assert j.cfg.get("rotulo_encaminhada") is True
+
+
+def test_encaminhar_no_telegram_da_mesma_conta_usa_o_encaminhamento_do_servico(j):
+    from telezapp.nucleo import encaminhar as enc
+    p = _ProvedorQueEncaminha("t1")
+    item = enc.Item("texto", "oi", origem=("t1", "50", "7"))
+    assert j._enviar_um_item(p, "60", item) == ("ok", None)
+    assert p.feitos == [("original", "60", "50", "7")]
+    # outra conta, ou sem origem: reenvia o conteudo, com o rotulo
+    p.feitos.clear()
+    j._enviar_um_item(p, "60", enc.Item("texto", "oi", origem=("t2", "5", "1")))
+    assert p.feitos == [("texto", "60", "oi", True)]
+
+
+def test_encaminhar_sem_a_opcao_reenvia_sem_rotulo(j):
+    from telezapp.nucleo import encaminhar as enc
+    j.cfg.set("rotulo_encaminhada", False)
+    p = _ProvedorQueEncaminha("t1")
+    j._enviar_um_item(p, "60", enc.Item("texto", "oi", origem=("t1", "50", "7")))
+    assert p.feitos == [("texto", "60", "oi", False)]

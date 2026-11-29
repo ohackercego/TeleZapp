@@ -6154,3 +6154,16 @@ def test_status_vencido_apaga_tambem_o_arquivo_baixado(amb, tmp_path):
         threading.Event().wait(0.02)
     assert not os.path.exists(arq)
     assert not os.path.exists(pasta)
+
+
+def test_texto_encaminhado_leva_o_rotulo_de_encaminhada(amb):
+    cid = "5551999990000@s.whatsapp.net"
+    simples = amb.p._como_encaminhada(amb.p._mensagem_de_texto(cid, "oi", ""))
+    ctx = simples.extendedTextMessage.contextInfo
+    assert simples.extendedTextMessage.text == "oi"
+    assert ctx.isForwarded and ctx.forwardingScore == 1
+    assert not simples.conversation
+    com_ctx = amb.p._como_encaminhada(
+        amb.p._mensagem_de_texto("120363@g.us", "@all oi", ""))
+    ctx = com_ctx.extendedTextMessage.contextInfo
+    assert ctx.isForwarded and ctx.nonJIDMentions == 1

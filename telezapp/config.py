@@ -354,6 +354,17 @@ OPCOES = (
           "conversas. Conversas com mais não lidas que isso mostram todas "
           "elas. No WhatsApp, o que vem do celular chega em até 50 de cada "
           "vez.", numero=MENSAGENS_POR_VEZ),
+    Opcao("rotulo_encaminhada",
+          "Incluir o rótulo de encaminhada nas mensagens que eu encaminhar",
+          "Mensagens", True,
+          "Marcada, a mensagem encaminhada pelo TeleZapp chega com o aviso "
+          "\"Encaminhada\", como se fosse encaminhada pelo aplicativo do "
+          "serviço. No WhatsApp o aviso vai junto com a mensagem. No "
+          "Telegram, para uma conversa da mesma conta, a mensagem é "
+          "encaminhada de verdade e aparece \"Encaminhada de\" com o nome de "
+          "quem a escreveu. Para outra conta do Telegram, ou vindo do WhatsApp, "
+          "o Telegram não tem como mostrar o aviso. "
+          "Desmarcada, o conteúdo é reenviado como mensagem nova, sem aviso."),
     Opcao("tamanho_letra", "Tamanho da letra", "Interface", 100,
           "O tamanho das letras da janela principal: listas, caixa de "
           "digitar e botões. Vale na hora.",
@@ -780,13 +791,14 @@ OPCOES = (
           "com internet. Desmarcada, só a busca que você pede em Buscar "
           "mensagens que faltam no celular."),
     Opcao("falar_fim_da_busca_sozinha",
-          "Falar quando a busca sozinha de mensagens terminar", "Mensagens",
+          "Falar quando a busca sozinha de mensagens terminar", "Interface",
           True,
           "Ao reconectar, o TeleZapp busca no celular as mensagens que "
           "faltam, uma conversa de cada vez. Marcada, ele fala quando a "
           "busca acaba em todas as conversas, dizendo quantas mensagens "
           "encontrou ou que não faltava nenhuma. Desmarcada, o aviso "
-          "aparece só na barra de status e no registro.",),
+          "aparece só na barra de status e no registro.",
+          grupo="Conteúdo falado"),
     Opcao("compartilhar_uso",
           "Compartilhar informações de uso com o desenvolvedor", "Avançado",
           False,
@@ -1078,10 +1090,23 @@ OPCOES = (
     Opcao("audio_janela", "Ao tocar um áudio ou mensagem de voz", "Mídias",
           "sem",
           "Só tocar começa a tocar sem abrir janela: Enter de novo pausa e "
-          "continua, e Esc para. O player em janela tem avançar, voltar e "
-          "posição.",
+          "continua, e Esc para o áudio conforme a opção Esc para o "
+          "áudio em reprodução. O player em janela tem avançar, "
+          "voltar e posição.",
           (("sem", "Só tocar, sem janela"),
            ("janela", "Abrir a janela do player")),
+          grupo="Reprodução de áudio"),
+    Opcao("esc_para_audio", "Esc para o áudio em reprodução", "Mídias",
+          "lista",
+          "Com um áudio ou mensagem de voz tocando sem janela, o primeiro "
+          "Esc para o áudio e o seguinte faz o que faria normalmente, como "
+          "sair da conversa. Só na lista de mensagens: vale na lista e nos "
+          "botões depois dela. Em qualquer parte da janela: vale também na "
+          "caixa de texto, na lista de conversas e nos outros campos. "
+          "Nunca: o Esc não para o áudio.",
+          (("lista", "Só na lista de mensagens"),
+           ("janela", "Em qualquer parte da janela"),
+           ("nunca", "Nunca")),
           grupo="Reprodução de áudio"),
     Opcao("enter_audio", "O que o Enter faz numa mensagem de voz ou áudio", "Mídias",
           "abrir", "O que o Enter faz numa mensagem de voz ou áudio. "
@@ -1120,7 +1145,8 @@ OPCOES = (
           "janela). Todos da conversa: toca o próximo áudio, pulando as "
           "mensagens que não são áudio. Só os seguidos: toca os áudios um "
           "depois do outro e para na primeira mensagem que não for áudio, "
-          "como um texto ou uma foto. Baixa antes, se preciso. Esc para.",
+          "como um texto ou uma foto. Baixa antes, se preciso. Esc para "
+          "o áudio conforme a opção Esc para o áudio em reprodução.",
           (("sim", "Tocar todos os áudios da conversa em sequência"),
            ("bloco", "Tocar só os áudios seguidos, até uma mensagem que "
                      "não seja áudio"),
@@ -1145,8 +1171,9 @@ OPCOES = (
     Opcao("volume_reproducao", "Volume da reprodução, em porcentagem",
           "Mídias", 100,
           "Volume do controle que abre com o foco em vídeos e áudios "
-          "tocados com janela (setas para cima e para baixo mudam). "
-          "Guardado de uma vez para a próxima.",
+          "tocados com janela (setas para cima e para baixo mudam) e das "
+          "mensagens de voz tocadas sem janela. Muda de 5 em 5% pelos atalhos "
+          "do menu Mídias. Guardado para as próximas reproduções.",
           numero=(0, 100), grupo="Reprodução de áudio"),
     Opcao("falar_pulo_audio",
           "Falar o ponto do áudio ao avançar ou voltar com as teclas",
@@ -1588,7 +1615,8 @@ OPCOES = OPCOES + (
                     ("padrao", "Navegador padrão do Windows"),
                     ("perguntar", "Perguntar a cada link"),
                     ("escolhido", "Sempre o navegador que escolhi na "
-                     "pergunta"))),
+                     "pergunta")),
+          grupo="Navegador interno"),
     Opcao("abrir_links_navegador", "Navegador escolhido para os links",
           "Interface", "",
           "Caminho do navegador lembrado na pergunta de por onde abrir os "
@@ -1602,7 +1630,8 @@ OPCOES = OPCOES + (
           "não ser que você crie a frase no botão logo abaixo, para levar "
           "tudo junto na cópia portátil). "
           "Desmarcada, não guarda nem preenche nada. Ao desmarcar, o TeleZapp "
-          "pergunta se apaga o que já foi guardado."),
+          "pergunta se apaga o que já foi guardado.",
+          grupo="Navegador interno"),
 )
 
 

@@ -48,7 +48,7 @@ Ajuda: Guia de uso, Teclas de atalho, Novidades desta versão, Página do projet
 Para sair do programa, há também o botão Sair, logo depois do campo de busca, e Ctrl+Q.
 
 # Mudar os atalhos
-Quase toda função do menu tem uma tecla de atalho, e você pode mudar todas em Configurações, categoria Atalhos. Há uma busca por função ou por tecla e uma lista com a tecla de cada função.
+Quase toda função do menu tem uma tecla de atalho, e você pode mudar todas em Configurações, categoria Atalhos. Há uma busca por função ou por tecla, uma caixa Categoria para mostrar só as funções de Mensagens, Mídias, Chamadas e assim por diante, e uma lista com a tecla de cada função. A caixa vem em Todas, como era antes; ao escolher uma categoria, a busca continua valendo dentro dela.
 
 Enter na função abre a janela em que você aperta a combinação nova. Se ela já for de outra função, o programa avisa e pergunta se você quer substituir; a outra fica sem atalho.
 
@@ -497,6 +497,14 @@ Escolher a velocidade do áudio: abre uma lista.
 
 No player em janela, os botões Mais rápido e Mais lento e as teclas + e - fazem o mesmo.
 
+# Volume do áudio
+O volume das mensagens de voz muda de 5 em 5% e fica guardado para as próximas. Em Mídias:
+Aumentar o volume das mensagens de voz em 5%.
+Diminuir o volume das mensagens de voz em 5%.
+Esses dois não vêm com tecla: escolha as suas em Configurações, Atalhos, categoria Mídias. O leitor fala o volume, por exemplo "Volume 35%".
+
+No player com janela, a barra Volume faz o mesmo; as setas para cima e para baixo a ajustam quando ela tem o foco. O volume escolhido vale também da próxima vez que você abre um vídeo ou áudio.
+
 Para voltar e avançar no áudio que toca ao fundo:
 Ctrl+Shift+Seta para a esquerda e para a direita: 5 segundos.
 Ctrl+Shift+Page Up e Page Down: 30 segundos.
@@ -623,7 +631,7 @@ Desligar: Ctrl+Shift+H.
 
 Fechar o TeleZapp com uma chamada aberta pede confirmação.
 
-O som de chamada pode ser desligado em Configurações, categoria Sons, desativando os eventos "toque de chamada recebida" e "tom de chamada feita". A fala continua avisando.
+O som de chamada pode ser desligado em Configurações, categoria Sons, desativando os eventos "toque de chamada recebida" e "tom de chamada feita". A fala continua avisando. Se você escolher um arquivo para o toque recebido, ele toca inteiro antes de repetir; os bips padrão continuam no ritmo de sempre.
 
 # Chamadas de vídeo
 No WhatsApp e no Telegram, em conversas com uma pessoa, Chamadas, "Ligar com vídeo" liga com a sua câmera ligada. Ele vem sem tecla de fábrica; dê uma em Configurações, Atalhos.
