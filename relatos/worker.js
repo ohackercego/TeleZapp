@@ -291,6 +291,32 @@ function limparUso(b) {
   };
 }
 
+// ---- Supabase: onde os resumos de uso ficam de vez ---------------------------
+// Funcoes telezapp_uso_registrar / telezapp_uso_ler (protegidas por token).
+// SUPABASE_URL e SUPABASE_ANON_KEY sao publicas (vars); USO_TOKEN e segredo.
+async function supabaseUso(env, funcao, corpo) {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY || !env.USO_TOKEN) return null;
+  try {
+    const r = await fetch(env.SUPABASE_URL + "/rest/v1/rpc/" + funcao, {
+      method: "POST",
+      headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: "Bearer " + env.SUPABASE_ANON_KEY,
+                 "Content-Type": "application/json" },
+      body: JSON.stringify({ p_token: env.USO_TOKEN, ...corpo }),
+    });
+    if (!r.ok) { console.log("Supabase " + funcao + ": " + r.status); return null; }
+    const txt = await r.text();
+    return txt ? JSON.parse(txt) : true;
+  } catch (e) {
+    console.log("Supabase " + funcao + " falhou: " + e.name);
+    return null;
+  }
+}
+
+async function usoDoSupabase(env, dias) {
+  const r = await supabaseUso(env, "telezapp_uso_ler", { p_dias: dias });
+  return Array.isArray(r) ? r : null;
+}
+
 async function uso(req, env) {
   if (req.method !== "POST") return json({ erro: "Use POST." }, 405);
   // so o programa (como no /relato); isso nao e senha, quem barra abuso e o
@@ -318,6 +344,8 @@ async function uso(req, env) {
   await env.RELATOS.put("u:" + dia + ":" + dados.id, JSON.stringify(dados), {
     expirationTtl: DIAS_USO * 86400,
   });
+  // e no Supabase, onde fica sem prazo; se falhar, o KV ainda tem o resumo
+  await supabaseUso(env, "telezapp_uso_registrar", { p_dia: dia, p_resumo: dados });
   return json({ ok: true });
 }
 
@@ -362,23 +390,29 @@ function secaoChamadas(registros) {
 async function adminUso(env, t) {
   const dias = parseInt(t.dias, 10) || 14;
   const desde = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10);
-  const registros = [];
-  let cursor;
+  let registros = [];
   let cortado = false;
-  // o plano gratis limita as operacoes por pedido: le no maximo MAX_LIDOS
-  // resumos (os mais novos primeiro, pois a chave comeca pela data)
+  let nomes = [];
   const MAX_LIDOS = 40;
-  const nomes = [];
-  do {
-    const lista = await env.RELATOS.list({ prefix: "u:", cursor });
-    for (const k of lista.keys) if (k.name.slice(2, 12) >= desde) nomes.push(k.name);
-    cursor = lista.list_complete ? undefined : lista.cursor;
-  } while (cursor);
-  nomes.sort().reverse();
-  if (nomes.length > MAX_LIDOS) cortado = true;
-  for (const nome of nomes.slice(0, MAX_LIDOS)) {
-    const v = await env.RELATOS.get(nome);
-    if (v) registros.push(JSON.parse(v));
+  // a fonte e o Supabase (sem limite de leituras, guarda tudo); o KV so
+  // serve se o Supabase nao responder, e ai le no maximo MAX_LIDOS resumos
+  // (o plano gratis limita as operacoes por pedido)
+  const doBanco = await usoDoSupabase(env, dias);
+  if (doBanco) {
+    registros = doBanco;
+  } else {
+    let cursor;
+    do {
+      const lista = await env.RELATOS.list({ prefix: "u:", cursor });
+      for (const k of lista.keys) if (k.name.slice(2, 12) >= desde) nomes.push(k.name);
+      cursor = lista.list_complete ? undefined : lista.cursor;
+    } while (cursor);
+    nomes.sort().reverse();
+    if (nomes.length > MAX_LIDOS) cortado = true;
+    for (const nome of nomes.slice(0, MAX_LIDOS)) {
+      const v = await env.RELATOS.get(nome);
+      if (v) registros.push(JSON.parse(v));
+    }
   }
   const aparelhos = new Set(registros.map((r) => r.id));
   const por = (campo) => {
@@ -421,19 +455,19 @@ async function adminUso(env, t) {
     return Object.entries(c).sort((a, b) => b[1] - a[1]);
   };
   const linhasLentos = Object.entries(lentos).sort((a, b) => b[1].n - a[1].n).map(([nome, v]) =>
-    `<li>${esc(nome)}: ${v.n} vezes em ${v.aparelhos.size} aparelhos; pior tempo mediano ${mediana(v.maximos)} s, máximo ${Math.max(...v.maximos)} s</li>`);
+    `<li>${nome === "_janela_travada" ? "janela sem responder (todas as ações)" : esc(nome)}: ${v.n} vezes em ${v.aparelhos.size} aparelhos; pior tempo mediano ${mediana(v.maximos)} s, máximo ${Math.max(...v.maximos)} s</li>`);
   const linhasTempos = Object.entries(tempos).map(([nome, v]) =>
     `<li>${esc(nome)}: mediana ${mediana(v)} s, máximo ${Math.max(...v)} s (${v.length} envios)</li>`);
   return html(`<!doctype html><meta charset="utf-8"><title>Uso do TeleZapp</title>` +
     `<h1>Uso do TeleZapp, últimos ${dias} dias</h1>` +
-    `<p>${aparelhos.size} aparelhos, ${registros.length} resumos.` +
+    `<p>${aparelhos.size} aparelhos, ${registros.length} resumos (um por aparelho por dia; ${doBanco ? "do Supabase, todos" : "do KV, o Supabase não respondeu"}).` +
     `${cortado ? " Só os " + MAX_LIDOS + " mais novos (de " + nomes.length + ")." : ""}</p>` +
     `<h2>Versões</h2>${lista(por("versao"))}` +
     `<h2>Sistemas</h2>${lista(por("sistema"))}` +
     `<h2>Leitores de tela</h2>${lista(por("leitor"))}` +
     `<h2>Quantidade de conversas</h2>${lista(por("conversas"))}` +
     `<h2>Tempos</h2><ul>${linhasTempos.join("") || "<li>Nada.</li>"}</ul>` +
-    `<h2>Tratadores lentos (acima de 0,2 s)</h2><ul>${linhasLentos.join("") || "<li>Nada.</li>"}</ul>` +
+    `<h2>Tratadores lentos (acima de 0,2 s; só o trabalho, sem o tempo de menu ou janela aberta; versões antes da 2026.11.28.2 contavam esse tempo)</h2><ul>${linhasLentos.join("") || "<li>Nada.</li>"}</ul>` +
     `<h2>Recursos experimentais ligados</h2>${lista(Object.entries(experimentais).sort((a, b) => b[1] - a[1]))}` +
     `<h2>Quedas de conexão, por serviço</h2><ul>${linhasContagem(quedas)}</ul>` +
     `<h2>Causa das quedas do WhatsApp</h2><ul>${linhasContagem(causas)}</ul>` +

@@ -3520,11 +3520,37 @@ class ProvedorTelegram(Provedor):
         finally:
             f.close()
 
-    def enviar_texto(self, conversa_id, texto, resposta_a="", mencoes=None):
+    def enviar_texto(self, conversa_id, texto, resposta_a="", mencoes=None,
+                     encaminhada=False):
         self._agendar(self._enviar(conversa_id, texto, resposta_a, mencoes))
 
     # ------------------------------------------------ mensagens agendadas
     PODE_AGENDAR = True
+
+    # encaminhar de verdade: o Telegram mostra "Encaminhada de ..."
+    PODE_ENCAMINHAR_ORIGINAL = True
+
+    def encaminhar_original(self, conversa_id, origem_conversa_id, msg_id):
+        self._agendar(self._encaminhar_original(conversa_id,
+                                                origem_conversa_id, msg_id))
+
+    async def _encaminhar_original(self, conversa_id, origem_id, msg_id):
+        inicio = time.perf_counter()
+        try:
+            destino = await self._entidade(conversa_id)
+            origem = await self._entidade(origem_id)
+            enviada = await self.cliente.forward_messages(
+                destino, int(msg_id), origem)
+            if isinstance(enviada, (list, tuple)):
+                enviada = enviada[0]
+        except Exception as e:
+            log.warning("encaminhar falhou: %s", type(e).__name__)
+            self.barramento.publicar(ev.EnvioFalhou(
+                self.conta.id, conversa_id, "", _motivo(e),
+                devolver_texto=False))
+            return
+        log.info("mensagem encaminhada em %.2fs", time.perf_counter() - inicio)
+        await self._registrar_enviada(enviada, conversa_id)
 
     def agendar_texto(self, conversa_id, texto, quando, resposta_a="",
                       mencoes=None):
@@ -3679,7 +3705,7 @@ class ProvedorTelegram(Provedor):
         await self._registrar_enviada(enviada, conversa_id)
 
     def enviar_arquivo(self, conversa_id, anexo, legenda="", resposta_a="",
-                       mencoes=None):
+                       mencoes=None, encaminhada=False):
         self._agendar(self._enviar_arquivo(conversa_id, anexo, legenda,
                                            resposta_a, mencoes))
 

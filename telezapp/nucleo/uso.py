@@ -55,6 +55,61 @@ def registrar_lento(nome, segundos):
         v[1] = max(v[1], segundos)
 
 
+TRAVADA = "_janela_travada"    # nome, na lista de lentos, das paradas da janela
+LIMITE_LENTO_S = 0.2
+PULSO_S = 0.1                    # de quanto em quanto tempo a janela "bate"
+PULSO_MAX_S = 120                # atraso maior que isso e suspensao, nao travada
+
+_espera = [0.0]      # tempo total (s) com menu ou janela aberta esperando a pessoa
+
+
+class esperando:
+    """Marca um trecho em que a janela espera a pessoa (menu de contexto,
+    janela modal). O tempo dele sai da medida dos tratadores: quem demora
+    para escolher um item não é lentidão do programa. Só na thread da janela."""
+    _fundo = 0      # esperas dentro de esperas (menu que abre janela...)
+
+    def __enter__(self):
+        self._ini = time.perf_counter()
+        esperando._fundo += 1
+        return self
+
+    def __exit__(self, *erro):
+        esperando._fundo -= 1
+        if esperando._fundo == 0:     # só a mais externa soma (não duplica)
+            _espera[0] += time.perf_counter() - self._ini
+        return False
+
+
+def espera_acumulada():
+    return _espera[0]
+
+
+def tempo_de_trabalho(inicio, espera_inicial, agora=None):
+    """Segundos do tratador sem a espera pela pessoa."""
+    agora = time.perf_counter() if agora is None else agora
+    return max(0.0, agora - inicio - (_espera[0] - espera_inicial))
+
+
+class Pulso:
+    """Mede se a janela fica sem responder: bate de PULSO_S em PULSO_S na
+    thread da janela e o atraso de cada batida é o tempo que ela ficou presa
+    (teclas, foco e leitor de tela esperam por ela). Registra como "lento"
+    sob o nome TRAVADA, só o que passa de LIMITE_LENTO_S."""
+    def __init__(self, relogio=time.perf_counter):
+        self._relogio = relogio
+        self._ultima = relogio()
+
+    def bater(self):
+        agora = self._relogio()
+        atraso = agora - self._ultima - PULSO_S
+        self._ultima = agora
+        if LIMITE_LENTO_S < atraso < PULSO_MAX_S:
+            registrar_lento(TRAVADA, atraso)
+            return atraso
+        return 0.0
+
+
 def registrar_erro(nome):
     with _trava:
         _erros[nome] = _erros.get(nome, 0) + 1
@@ -296,6 +351,8 @@ def montar(cfg, conversas=0, leitor=""):
     with _trava:
         lentos = dict(sorted(_lentos.items(), key=lambda x: -x[1][0])
                       [:MAX_TRATADORES])
+        if TRAVADA in _lentos:           # esta nunca sai do corte
+            lentos[TRAVADA] = _lentos[TRAVADA]
         erros = dict(sorted(_erros.items(), key=lambda x: -x[1])
                      [:MAX_TRATADORES])
         tempos = dict(_tempos)
@@ -355,9 +412,13 @@ def texto_para_ver(dados):
     ]
     for nome, s in dados["tempos"].items():
         linhas.append("Tempo de %s: %s s" % (nome, s))
-    linhas.append("Ações da janela que demoraram mais de 0,2 s: %s" % (
-        "; ".join("%s, %d vezes, pior %s s" % (k, v["n"], v["max_s"])
-                  for k, v in dados["lentos"].items()) or "nenhuma"))
+    linhas.append("Ações da janela que demoraram mais de 0,2 s (sem contar "
+                  "o tempo de menus e janelas abertos esperando você; "
+                  "\"%s\" são as vezes em que a janela ficou sem "
+                  "responder): %s" % (
+        TRAVADA, "; ".join("%s, %d vezes, pior %s s" % (k, v["n"], v["max_s"])
+                           for k, v in dados["lentos"].items())
+        or "nenhuma"))
     linhas.append("Ações da janela que deram erro: %s" % (
         "; ".join("%s, %d vezes" % x for x in dados["erros"].items())
         or "nenhuma"))

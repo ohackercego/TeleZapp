@@ -26,6 +26,7 @@ class ProvedorFalso:
 
     def __init__(self):
         self.pedidos = []
+        self.encaminhadas = []
         self.grupos = []
         self.erro_antigas = ""
 
@@ -51,15 +52,20 @@ class ProvedorFalso:
     def parar_presenca(self, cid):
         self.pedidos.append(("parar_presenca", cid))
 
-    def enviar_texto(self, cid, texto, resposta_a="", mencoes=None):
+    def enviar_texto(self, cid, texto, resposta_a="", mencoes=None,
+                     encaminhada=False):
         self.pedidos.append(("enviar", cid, texto, resposta_a))
         if mencoes:
             self.pedidos.append(("mencoes", cid, mencoes))
+        if encaminhada:
+            self.encaminhadas.append(cid)
 
     def enviar_arquivo(self, cid, anexo, legenda="", resposta_a="",
-                       mencoes=None):
+                       mencoes=None, encaminhada=False):
         self.pedidos.append(("arquivo", cid, anexo.tipo, anexo.nome,
                              legenda))
+        if encaminhada:
+            self.encaminhadas.append(cid)
         if resposta_a or mencoes:
             self.pedidos.append(("arquivo_com", cid, resposta_a, mencoes))
 
@@ -3945,6 +3951,7 @@ def test_encaminhar_envia_para_as_conversas_escolhidas(j, monkeypatch):
     monkeypatch.setattr(je, "DialogoEncaminhar", Dialogo)
     j._encaminhar()
     assert ("enviar", "10", "oi", "") in j.contas.p.pedidos
+    assert "10" in j.contas.p.encaminhadas
 
 
 def test_encaminhar_midia_nao_baixada_avisa_e_nao_abre_o_dialogo(
@@ -11540,3 +11547,42 @@ def test_em_chamada_cala_aviso_de_mensagem_nova_so_com_a_opcao(j, monkeypatch):
     c.minha = False
     j._ev_nova(ev.MensagemNova(c, conv))
     assert sons and ditas
+
+
+class _ProvedorQueEncaminha:
+    PODE_ENCAMINHAR_ORIGINAL = True
+
+    def __init__(self, conta_id):
+        self.conta = type("C", (), {"id": conta_id})()
+        self.feitos = []
+
+    def encaminhar_original(self, cid, origem, msg_id):
+        self.feitos.append(("original", cid, origem, msg_id))
+
+    def enviar_texto(self, cid, texto, resposta_a="", mencoes=None,
+                     encaminhada=False):
+        self.feitos.append(("texto", cid, texto, encaminhada))
+
+
+def test_rotulo_encaminhada_e_opcao_ligada_de_fabrica(j):
+    assert j.cfg.get("rotulo_encaminhada") is True
+
+
+def test_encaminhar_no_telegram_da_mesma_conta_usa_o_encaminhamento_do_servico(j):
+    from telezapp.nucleo import encaminhar as enc
+    p = _ProvedorQueEncaminha("t1")
+    item = enc.Item("texto", "oi", origem=("t1", "50", "7"))
+    assert j._enviar_um_item(p, "60", item) == ("ok", None)
+    assert p.feitos == [("original", "60", "50", "7")]
+    # outra conta, ou sem origem: reenvia o conteudo, com o rotulo
+    p.feitos.clear()
+    j._enviar_um_item(p, "60", enc.Item("texto", "oi", origem=("t2", "5", "1")))
+    assert p.feitos == [("texto", "60", "oi", True)]
+
+
+def test_encaminhar_sem_a_opcao_reenvia_sem_rotulo(j):
+    from telezapp.nucleo import encaminhar as enc
+    j.cfg.set("rotulo_encaminhada", False)
+    p = _ProvedorQueEncaminha("t1")
+    j._enviar_um_item(p, "60", enc.Item("texto", "oi", origem=("t1", "50", "7")))
+    assert p.feitos == [("texto", "60", "oi", False)]

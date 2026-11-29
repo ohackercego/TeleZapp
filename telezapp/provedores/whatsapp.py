@@ -6838,9 +6838,29 @@ class ProvedorWhatsApp(Provedor):
             # pode ir a rede: nunca na abertura da conversa
             self._fila.put(lambda: self._rever_mencoes_do_grupo(conversa_id))
 
-    def enviar_texto(self, conversa_id, texto, resposta_a="", mencoes=None):
+    def enviar_texto(self, conversa_id, texto, resposta_a="", mencoes=None,
+                     encaminhada=False):
         self._fila.put(lambda: self._enviar(conversa_id, texto, resposta_a,
-                                            mencoes=mencoes))
+                                            mencoes=mencoes,
+                                            encaminhada=encaminhada))
+
+    @staticmethod
+    def _como_encaminhada(mensagem):
+        """Poe o rotulo de encaminhada (ContextInfo.isForwarded) na mensagem
+        de texto ja montada; texto simples vira texto estendido, que e o que
+        leva contexto."""
+        from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
+            ExtendedTextMessage)
+        if mensagem.HasField("conversation"):
+            texto = mensagem.conversation
+            mensagem.ClearField("conversation")
+            mensagem.extendedTextMessage.CopyFrom(
+                ExtendedTextMessage(text=texto))
+        if mensagem.HasField("extendedTextMessage"):
+            ctx = mensagem.extendedTextMessage.contextInfo
+            ctx.isForwarded = True
+            ctx.forwardingScore = max(1, ctx.forwardingScore)
+        return mensagem
 
     def _jid(self, conversa_id):
         from neonize.utils.jid import build_jid
@@ -7131,7 +7151,7 @@ class ProvedorWhatsApp(Provedor):
             return resp
 
     def _enviar(self, conversa_id, texto, resposta_a, construir=None,
-                descricao_acao="", mencoes=None):
+                descricao_acao="", mencoes=None, encaminhada=False):
         inicio = time.perf_counter()
         previa = {}
         try:
@@ -7141,11 +7161,14 @@ class ProvedorWhatsApp(Provedor):
                 raise ListaDeTransmissao()
             if construir is None:
                 previa = self._previa_ao_enviar(texto)
+                mensagem = self._mensagem_de_texto(
+                    conversa_id, texto, resposta_a, previa, mencoes)
+                if encaminhada:
+                    mensagem = self._como_encaminhada(mensagem)
                 resp = self.cliente.send_message(
                     self._jid(conversa_id),
-                    com_expiracao(self._mensagem_de_texto(
-                        conversa_id, texto, resposta_a, previa, mencoes),
-                        self._prazo_da_conversa(conversa_id)))
+                    com_expiracao(mensagem,
+                                  self._prazo_da_conversa(conversa_id)))
             else:
                 resp = self._enviar_variantes(construir())
         except Exception as e:
@@ -7168,7 +7191,7 @@ class ProvedorWhatsApp(Provedor):
         self._registrar_enviada(
             resp, conversa_id, texto,
             resposta_a="" if resposta_a.startswith(RESPOSTA_A_STATUS)
-            else resposta_a, previa=previa)
+            else resposta_a, previa=previa, encaminhada=encaminhada)
 
     def _prazo_da_conversa(self, conversa_id):
         """Segundos das mensagens temporarias da conversa (0 = desligadas)."""
@@ -7186,7 +7209,7 @@ class ProvedorWhatsApp(Provedor):
 
     def _registrar_enviada(self, resp, conversa_id, texto, resposta_a="",
                            arquivo=None, previa=None, enquete=None,
-                           pessoas=None, **campos):
+                           pessoas=None, encaminhada=False, **campos):
         """Guarda e publica a mensagem que o servidor confirmou. `arquivo`
         (origem, mover): copia a midia enviada para o armazem do app."""
         msg = m.Mensagem(self.conta.id, conversa_id, resp.ID, minha=True,
@@ -7201,6 +7224,8 @@ class ProvedorWhatsApp(Provedor):
             m.atualizar_extras(msg, enquete=enquete)
         if pessoas:
             m.atualizar_extras(msg, mencoes=pessoas)
+        if encaminhada:
+            m.atualizar_extras(msg, encaminhada=True)
         if arquivo is not None:
             try:
                 destino = armazem.guardar_enviada(msg, *arquivo)
@@ -7324,11 +7349,12 @@ class ProvedorWhatsApp(Provedor):
         feito.wait(60)
 
     def enviar_arquivo(self, conversa_id, anexo, legenda="", resposta_a="",
-                       mencoes=None):
+                       mencoes=None, encaminhada=False):
         # thread propria: um upload grande nao pode travar a fila de texto
         threading.Thread(
             target=self._enviar_arquivo,
-            args=(conversa_id, anexo, legenda, resposta_a, mencoes),
+            args=(conversa_id, anexo, legenda, resposta_a, mencoes,
+                  encaminhada),
             daemon=True, name="whatsapp-envio").start()
 
     def _contexto_da_midia(self, conversa_id, legenda, resposta_a, mencoes):
@@ -7482,7 +7508,7 @@ class ProvedorWhatsApp(Provedor):
         return envio.como_documento(anexo)
 
     def _enviar_arquivo(self, conversa_id, anexo, legenda, resposta_a="",
-                        mencoes=None):
+                        mencoes=None, encaminhada=False):
         inicio = time.perf_counter()
         original = legenda
         try:
@@ -7499,6 +7525,13 @@ class ProvedorWhatsApp(Provedor):
             else:
                 legenda, ctx = self._contexto_da_midia(
                     conversa_id, legenda, resposta_a, mencoes)
+                if encaminhada:
+                    if ctx is None:
+                        from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 \
+                            import ContextInfo
+                        ctx = ContextInfo()
+                    ctx.isForwarded = True
+                    ctx.forwardingScore = max(1, ctx.forwardingScore)
             if canal:
                 resp = self._enviar_midia_de_canal(conversa_id, anexo,
                                                    legenda)
@@ -7545,7 +7578,7 @@ class ProvedorWhatsApp(Provedor):
             resposta_a="" if resposta_a.startswith(RESPOSTA_A_STATUS)
             else resposta_a,
             segundos=anexo.segundos, nome_arquivo=anexo.nome,
-            tamanho=anexo.tamanho,
+            tamanho=anexo.tamanho, encaminhada=encaminhada and not canal,
             arquivo=(anexo.caminho, anexo.temporario))
 
     def marcar_como_lida(self, conversa_id):

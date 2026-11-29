@@ -3,6 +3,7 @@
 """Informações de uso opcionais (nucleo/uso.py): só números, nunca conteúdo."""
 import json
 import threading
+import time
 
 import pytest
 
@@ -273,3 +274,56 @@ def test_espera_da_autenticacao_sai_do_tempo_de_abertura(monkeypatch):
     assert principal._INICIO == 100.0 and uso.INICIO == 1000.0
     principal._descontar_a_espera(log, 3.0)        # Hello levou 3 s
     assert principal._INICIO == 103.0 and uso.INICIO == 1003.0
+
+
+# ---- espera da pessoa e travadas da janela -------------------------------
+
+def test_espera_da_pessoa_sai_do_tempo_do_tratador(cfg):
+    antes = uso.espera_acumulada()
+    inicio = time.perf_counter() - 5.0       # "o tratador começou há 5 s"
+    with uso.esperando():
+        pass
+    uso._espera[0] += 4.0                    # 4 s de menu aberto
+    trabalho = uso.tempo_de_trabalho(inicio, antes)
+    assert 0.9 < trabalho < 1.2
+
+
+def test_esperas_aninhadas_nao_somam_duas_vezes(cfg):
+    antes = uso.espera_acumulada()
+    t0 = time.perf_counter()
+    with uso.esperando():
+        with uso.esperando():
+            time.sleep(0.05)
+        time.sleep(0.05)
+    total = time.perf_counter() - t0
+    soma = uso.espera_acumulada() - antes
+    assert 0.09 < soma <= total          # contada uma vez; duas daria > total
+
+
+def test_pulso_registra_so_atraso_acima_do_limite(cfg):
+    t = [0.0]
+    p = uso.Pulso(relogio=lambda: t[0])
+    t[0] = uso.PULSO_S + 0.05             # batida em dia
+    assert p.bater() == 0.0 and uso.TRAVADA not in uso._lentos
+    t[0] += uso.PULSO_S + 0.75            # janela presa por 0,75 s
+    assert abs(p.bater() - 0.75) < 1e-6
+    t[0] += uso.PULSO_S + 0.35
+    p.bater()
+    assert uso._lentos[uso.TRAVADA][0] == 2
+    assert abs(uso._lentos[uso.TRAVADA][1] - 0.75) < 1e-6
+
+
+def test_pulso_ignora_suspensao_do_computador(cfg):
+    t = [0.0]
+    p = uso.Pulso(relogio=lambda: t[0])
+    t[0] = 3600.0                         # dormiu por uma hora
+    assert p.bater() == 0.0 and uso.TRAVADA not in uso._lentos
+
+
+def test_travada_nunca_sai_do_corte_do_resumo(cfg):
+    for i in range(uso.MAX_TRATADORES + 5):
+        for _ in range(10):
+            uso.registrar_lento("_t%d" % i, 0.3)
+    uso.registrar_lento(uso.TRAVADA, 0.5)
+    d = uso.montar(cfg)
+    assert d["lentos"][uso.TRAVADA] == {"n": 1, "max_s": 0.5}

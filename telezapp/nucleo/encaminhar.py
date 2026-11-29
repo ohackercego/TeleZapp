@@ -25,12 +25,21 @@ class Item:
     caminho: str = ""
     tipo_midia: str = ""
     nome_arquivo: str = ""
+    origem: tuple = ()         # (conta_id, conversa_id, id) da mensagem original
 
 
 MIDIAS = (m.FOTO, m.VIDEO, m.VOZ, m.AUDIO, m.DOCUMENTO, m.FIGURINHA)
 
 
 def preparar(msg, caminho_da_midia):
+    """Como `_preparar`, e anota de onde a mensagem veio (`origem`)."""
+    item, motivo = _preparar(msg, caminho_da_midia)
+    if item is not None:
+        item.origem = (msg.conta_id, msg.conversa_id, msg.id)
+    return item, motivo
+
+
+def _preparar(msg, caminho_da_midia):
     """(Item, "") ou (None, motivo): o que dizer da mensagem que nao da para
     encaminhar. `caminho_da_midia(msg)`: arquivo baixado, ou None."""
     if m.extras_de(msg)["apagada"]:

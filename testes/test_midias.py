@@ -50,6 +50,13 @@ def test_extensoes():
     assert armazem.extensao("video/mp4", m.VIDEO) == ".mp4"
     assert armazem.extensao("", m.FOTO) == ".jpg"
     assert armazem.extensao("application/pdf", m.DOCUMENTO, "a.PDF") == ".pdf"
+    # extensao longa do nome (addon do NVDA) nao pode virar .bin
+    assert armazem.extensao("application/octet-stream", m.DOCUMENTO,
+                            "claude-1.0.nvda-addon") == ".nvda-addon"
+    # sem extensao no nome nem tipo util: entrega sem extensao, nunca .bin
+    assert armazem.extensao("application/octet-stream", m.DOCUMENTO,
+                            "relatorio") == ""
+    assert armazem.extensao("", m.DOCUMENTO) == ""
     assert armazem.com_extensao("x/a.pdf", ".pdf") == "x/a.pdf"
     assert armazem.com_extensao("x/a", ".pdf") == "x/a.pdf"
 

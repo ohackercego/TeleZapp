@@ -354,6 +354,17 @@ OPCOES = (
           "conversas. Conversas com mais não lidas que isso mostram todas "
           "elas. No WhatsApp, o que vem do celular chega em até 50 de cada "
           "vez.", numero=MENSAGENS_POR_VEZ),
+    Opcao("rotulo_encaminhada",
+          "Incluir o rótulo de encaminhada nas mensagens que eu encaminhar",
+          "Mensagens", True,
+          "Marcada, a mensagem encaminhada pelo TeleZapp chega com o aviso "
+          "\"Encaminhada\", como se fosse encaminhada pelo aplicativo do "
+          "serviço. No WhatsApp o aviso vai junto com a mensagem. No "
+          "Telegram, para uma conversa da mesma conta, a mensagem é "
+          "encaminhada de verdade e aparece \"Encaminhada de\" com o nome de "
+          "quem a escreveu. Para outra conta do Telegram, ou vindo do WhatsApp, "
+          "o Telegram não tem como mostrar o aviso. "
+          "Desmarcada, o conteúdo é reenviado como mensagem nova, sem aviso."),
     Opcao("tamanho_letra", "Tamanho da letra", "Interface", 100,
           "O tamanho das letras da janela principal: listas, caixa de "
           "digitar e botões. Vale na hora.",
@@ -1588,7 +1599,8 @@ OPCOES = OPCOES + (
                     ("padrao", "Navegador padrão do Windows"),
                     ("perguntar", "Perguntar a cada link"),
                     ("escolhido", "Sempre o navegador que escolhi na "
-                     "pergunta"))),
+                     "pergunta")),
+          grupo="Navegador interno"),
     Opcao("abrir_links_navegador", "Navegador escolhido para os links",
           "Interface", "",
           "Caminho do navegador lembrado na pergunta de por onde abrir os "
@@ -1602,7 +1614,8 @@ OPCOES = OPCOES + (
           "não ser que você crie a frase no botão logo abaixo, para levar "
           "tudo junto na cópia portátil). "
           "Desmarcada, não guarda nem preenche nada. Ao desmarcar, o TeleZapp "
-          "pergunta se apaga o que já foi guardado."),
+          "pergunta se apaga o que já foi guardado.",
+          grupo="Navegador interno"),
 )
 
 

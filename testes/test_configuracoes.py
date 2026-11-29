@@ -246,7 +246,8 @@ def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
     assert "Avisos" not in cats and "Leitura" not in cats
     assert "Escrita" not in cats
     assert "Interface" in cats and "Mensagens" in cats
-    assert mod.grupos("Interface") == ["Conteúdo falado", "Confirmações"]
+    assert mod.grupos("Interface") == ["Conteúdo falado", "Confirmações",
+                                      "Navegador interno"]
     falado = {o.chave for o in mod.opcoes_do_grupo("Interface",
                                                    "Conteúdo falado")}
     assert falado == {"falar_novas", "falar_novas_outras_conversas",
@@ -265,8 +266,10 @@ def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
     assert soltas == {"status_no_titulo",
                       "ocultar_contatos_duplicados", "manter_posicao_fixadas",
                       "trazer_contatos_ao_abrir", "tamanho_letra",
-                      "navegador_lembrar_sites", "abrir_links_em",
                       "abrir_links_navegador"}
+    assert {o.chave for o in mod.opcoes_do_grupo(
+        "Interface", "Navegador interno")} == {
+        "abrir_links_em", "navegador_lembrar_sites"}
     assert "compartilhar_uso" in {o.chave for o in mod.opcoes("Avançado")}
     assert "como_me_chamar" in {o.chave for o in mod.opcoes("Mensagens")}
     assert "prioridade_abertura" in {o.chave for o in mod.opcoes("Sistema")}

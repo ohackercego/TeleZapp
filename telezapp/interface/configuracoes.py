@@ -1122,6 +1122,8 @@ class DialogoConfiguracoes(wx.Dialog):
             avisar_experimental(self, opcao)
         if opcao.chave == "trancadas_exigir_codigo":
             self._mostrar_campos_codigo()
+        if opcao.chave == "navegador_lembrar_sites" and not valor:
+            self._perguntar_apagar_sites()    # (na busca, fora do grupo)
         self._sincronizar_atualizacoes()
 
     def _sincronizar_atualizacoes(self):
@@ -1192,15 +1194,17 @@ class DialogoConfiguracoes(wx.Dialog):
         self.lay_painel.Add(b, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         self.controles["navegador_frase"] = b
 
-    def _pedir_frase(self, texto):
-        dlg = wx.PasswordEntryDialog(self, texto, "Configurações")
+    def _pedir_frase(self, texto, dona=None):
+        dlg = wx.PasswordEntryDialog(dona or self, texto, "Configurações")
         try:
             r = dlg.ShowModal()
             return dlg.GetValue() if r == wx.ID_OK else None
         finally:
             dlg.Destroy()
 
-    def _levar_sites(self):
+    def _levar_sites(self, dona=None):
+        """`dona`: a janela aberta por cima (a do grupo Navegador interno),
+        que fica sendo a dona das perguntas."""
         import os
         from telezapp import config as _config
         from telezapp.nucleo import sites_navegador as sn
@@ -1208,15 +1212,17 @@ class DialogoConfiguracoes(wx.Dialog):
         st = sn.SitesDoNavegador(arquivo)
         try:
             if st.portatil_ligado():
-                self._desligar_frase(st)
+                self._desligar_frase(st, dona)
             else:
-                self._ligar_frase(st, sn)
+                self._ligar_frase(st, sn, dona)
         finally:
             b = self.controles.get("navegador_frase")
+            if dona is not None:
+                b = getattr(dona, "botao_frase", None)
             if b is not None:
                 b.SetFocus()
 
-    def _ligar_frase(self, st, sn):
+    def _ligar_frase(self, st, sn, dona=None):
         if wx.MessageBox(
                 "Com a frase, as senhas e os campos que o navegador interno "
                 "guardou passam a abrir também em outro computador, quando "
@@ -1224,20 +1230,21 @@ class DialogoConfiguracoes(wx.Dialog):
                 "tentar adivinhar a frase, então use uma frase longa e que "
                 "só você saiba. Antes, o TeleZapp deixa uma cópia do arquivo "
                 "atual ao lado. Continuar?", "Configurações",
-                wx.YES_NO | wx.ICON_QUESTION, self) != wx.YES:
+                wx.YES_NO | wx.ICON_QUESTION, dona or self) != wx.YES:
             return
         frase = self._pedir_frase("Crie a frase (pelo menos %d caracteres):"
-                                  % sn.FRASE_MINIMA)
+                                  % sn.FRASE_MINIMA, dona)
         if frase is None:
             return
         motivo = sn.frase_valida(frase)
         if motivo:
             wx.MessageBox(motivo, "Configurações", wx.OK | wx.ICON_WARNING,
-                          self)
+                          dona or self)
             return
-        if self._pedir_frase("Digite a frase de novo para confirmar:")                 != frase:
+        if self._pedir_frase("Digite a frase de novo para confirmar:",
+                             dona) != frase:
             wx.MessageBox("As frases não são iguais. Nada foi mudado.",
-                          "Configurações", wx.OK | wx.ICON_WARNING, self)
+                          "Configurações", wx.OK | wx.ICON_WARNING, dona or self)
             return
         convertidos, perdidos = st.ativar_portatil(frase)
         texto = ("Frase ligada. %d item(ns) guardado(s) agora abrem em outro "
@@ -1246,33 +1253,33 @@ class DialogoConfiguracoes(wx.Dialog):
             texto += (" %d não abriam neste computador e foram descartados; "
                       "a cópia do arquivo antigo ficou ao lado."  % perdidos)
         wx.MessageBox(texto, "Configurações", wx.OK | wx.ICON_INFORMATION,
-                      self)
+                      dona or self)
         if self.fala is not None:
             self.fala.falar("Frase ligada.", interromper=True)
 
-    def _desligar_frase(self, st):
+    def _desligar_frase(self, st, dona=None):
         if wx.MessageBox(
                 "Desligar a frase? As senhas e os campos voltam a abrir só "
                 "neste computador.", "Configurações",
-                wx.YES_NO | wx.ICON_QUESTION, self) != wx.YES:
+                wx.YES_NO | wx.ICON_QUESTION, dona or self) != wx.YES:
             return
         while st.bloqueado():
-            frase = self._pedir_frase("Digite a frase atual:")
+            frase = self._pedir_frase("Digite a frase atual:", dona)
             if frase is None:
                 return
             if not st.desbloquear(frase):
                 wx.MessageBox("A frase não confere.", "Configurações",
-                              wx.OK | wx.ICON_WARNING, self)
+                              wx.OK | wx.ICON_WARNING, dona or self)
         convertidos, perdidos = st.desativar_portatil()
-        texto = "Frase desligada. %d item(ns) voltaram a abrir só aqui."             % convertidos
+        texto = "Frase desligada. %d item(ns) voltaram a abrir só aqui." % convertidos
         if perdidos:
             texto += " %d não abriam e foram descartados." % perdidos
         wx.MessageBox(texto, "Configurações", wx.OK | wx.ICON_INFORMATION,
-                      self)
+                      dona or self)
         if self.fala is not None:
             self.fala.falar("Frase desligada.", interromper=True)
 
-    def _perguntar_apagar_sites(self):
+    def _perguntar_apagar_sites(self, dona=None):
         """Ao desligar o que o navegador lembra: apagar o que ja foi guardado?"""
         import os
         from telezapp import config as _config
@@ -1284,7 +1291,7 @@ class DialogoConfiguracoes(wx.Dialog):
                 "Apagar também tudo o que o navegador interno já guardou dos "
                 "sites (exibição, campos preenchidos e senhas)? Isso não "
                 "pode ser desfeito.", "Configurações",
-                wx.YES_NO | wx.ICON_QUESTION, self) == wx.YES:
+                wx.YES_NO | wx.ICON_QUESTION, dona or self) == wx.YES:
             sites_navegador.SitesDoNavegador(arquivo).apagar_tudo()
             if self.fala is not None:
                 self.fala.falar("Dados dos sites apagados.", interromper=True)
@@ -1423,6 +1430,15 @@ class DialogoGrupoOpcoes(wx.Dialog):
                 self.campos_codigo = criar_campos_do_codigo(
                     self, lay, pai.modelo)
                 self._mostrar_campos_codigo()
+            if o.chave == "navegador_lembrar_sites":
+                # logo depois da caixa a que ele se refere
+                self.botao_frase = wx.Button(
+                    self, label="Levar senhas e campos do navegador comigo "
+                                "(frase)...")
+                self.botao_frase.Bind(
+                    wx.EVT_BUTTON, lambda e: pai._levar_sites(dona=self))
+                lay.Add(self.botao_frase, 0,
+                        wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
         self.botao_aviso = None
         if titulo == "Conteúdo falado":
             # o que o aviso de mensagem nova diz e conteudo falado tambem
@@ -1461,6 +1477,9 @@ class DialogoGrupoOpcoes(wx.Dialog):
             avisar_experimental(self, opcao)
         if opcao.chave == "trancadas_exigir_codigo":
             self._mostrar_campos_codigo()
+        if opcao.chave == "navegador_lembrar_sites" and \
+                not caixa.GetValue():
+            self.pai._perguntar_apagar_sites(self)
 
     def _mostrar_campos_codigo(self):
         mostrar_campos_do_codigo(self.campos_codigo, self.pai.modelo)

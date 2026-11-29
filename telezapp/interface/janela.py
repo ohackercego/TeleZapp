@@ -222,7 +222,9 @@ TEXTO_PERGUNTA_USO = (
     "Windows, o leitor de tela, quantas contas de cada serviço, uma faixa da "
     "quantidade de conversas, os recursos experimentais ligados, o tempo que "
     "o programa levou para abrir e para atualizar as conversas, e o nome e o "
-    "tempo das ações que demoraram ou deram erro. Também vão dados técnicos: "
+    "tempo das ações que demoraram ou deram erro, e quantas vezes a janela "
+    "ficou sem responder por mais de 0,2 s (só a contagem e o pior tempo). "
+    "Também vão dados técnicos: "
     "quedas de conexão e a causa, quantos avisos e erros o registro teve (só "
     "a contagem por módulo), se o banco de conversas estava inteiro ao abrir "
     "e a faixa do tamanho dele, se a vez anterior terminou sem fechar e as "
@@ -249,6 +251,7 @@ def seguro(funcao):
     que o leitor de tela sente como "pensando")."""
     def interno(*args, **kwargs):
         inicio = time.perf_counter()
+        espera = uso.espera_acumulada()
         try:
             return funcao(*args, **kwargs)
         except Exception:
@@ -256,13 +259,73 @@ def seguro(funcao):
                       traceback.format_exc())
             uso.registrar_erro(funcao.__name__)
         finally:
-            gasto = time.perf_counter() - inicio
+            # sem o tempo em que um menu ou uma janela ficou aberta
+            # esperando a pessoa
+            gasto = uso.tempo_de_trabalho(inicio, espera)
             if gasto > LIMITE_LENTO_S:
                 log.warning("lento: %s demorou %.2f s", funcao.__name__,
                             gasto)
                 uso.registrar_lento(funcao.__name__, gasto)
     interno.__name__ = funcao.__name__
     return interno
+
+
+_espera_contada = False
+
+
+def _contar_espera_da_pessoa():
+    """Menus de contexto e janelas modais só voltam quando a pessoa escolhe:
+    esse tempo não é do programa e sai da medida dos tratadores (uso.py).
+    Troca os métodos do wx uma única vez, para valer em todo o programa."""
+    global _espera_contada
+    if _espera_contada:
+        return
+    _espera_contada = True
+
+    def envolver(original):
+        def com_espera(self, *args, **kwargs):
+            with uso.esperando():
+                return original(self, *args, **kwargs)
+        com_espera._conta_espera = True
+        com_espera.__name__ = getattr(original, "__name__", "espera")
+        return com_espera
+    for classe, metodo in ((getattr(wx, "Dialog", None), "ShowModal"),
+                           (getattr(wx, "Window", None), "PopupMenu")):
+        original = getattr(classe, metodo, None)
+        if original is not None:
+            setattr(classe, metodo, envolver(original))
+    for nome in ("MessageBox", "GetTextFromUser", "GetPasswordFromUser",
+                 "GetSingleChoice", "GetSingleChoiceIndex",
+                 "GetNumberFromUser"):
+        original = getattr(wx, nome, None)
+        if original is None:
+            continue
+
+        def funcao(*args, __o=original, **kwargs):
+            with uso.esperando():
+                return __o(*args, **kwargs)
+        funcao.__name__ = nome
+        setattr(wx, nome, funcao)
+
+
+class RelogioDePulso(wx.Timer):
+    """Bate na thread da janela; o atraso das batidas é o tempo que a janela
+    ficou sem responder (uso.Pulso)."""
+    def __init__(self):
+        super().__init__()
+        self._pulso = uso.Pulso()
+
+    def Notify(self):
+        try:
+            atraso = self._pulso.bater()
+            if atraso:
+                log.warning("janela travada por %.2f s", atraso)
+        except Exception:
+            pass
+
+    def iniciar(self):
+        self._pulso = uso.Pulso()
+        self.Start(int(uso.PULSO_S * 1000))
 
 
 def emoji_falado(simbolo):
@@ -735,6 +798,9 @@ class Janela(wx.Frame):
         #                               de voz ou live em andamento
         self._gravacao_rapida = None  # {"gravador", "origem"} gravando por atalho
         self._tempo_gravacao_titulo = None   # (segundos, pausada) no titulo
+        _contar_espera_da_pessoa()
+        self._pulso = RelogioDePulso()     # mede as travadas da janela
+        wx.CallAfter(self._pulso.iniciar)  # só com o laço de eventos rodando
         self._timer_titulo_gravacao = wx.Timer(self)
         self.Bind(wx.EVT_TIMER, self._tick_titulo_gravacao)
         self._busca_global_volta = None   # {"estado", "chave"}: Esc volta a ela
@@ -4430,9 +4496,18 @@ class Janela(wx.Frame):
         self._executar_encaminhamento(tarefas, len(escolhidos), pulados)
 
     def _enviar_um_item(self, prov, conversa_id, item):
+        rotulo = bool(self.cfg.get("rotulo_encaminhada"))
         try:
-            if item.tipo == "texto":
-                prov.enviar_texto(conversa_id, item.texto)
+            conta = getattr(getattr(prov, "conta", None), "id", None)
+            if rotulo and item.origem and conta == item.origem[0] and \
+                    getattr(prov, "PODE_ENCAMINHAR_ORIGINAL", False) and \
+                    "#" not in conversa_id and "#" not in item.origem[1]:
+                # mesma conta do Telegram: encaminha de verdade
+                prov.encaminhar_original(conversa_id, item.origem[1],
+                                         item.origem[2])
+            elif item.tipo == "texto":
+                prov.enviar_texto(conversa_id, item.texto,
+                                  encaminhada=rotulo)
             else:
                 try:
                     anexo = envio.preparar(
@@ -4444,7 +4519,8 @@ class Janela(wx.Frame):
                     # voz que nao e Ogg/Opus: segue como arquivo
                     anexo = envio.preparar(item.caminho,
                                            nome=item.nome_arquivo)
-                prov.enviar_arquivo(conversa_id, anexo, item.texto)
+                prov.enviar_arquivo(conversa_id, anexo, item.texto,
+                                    encaminhada=rotulo)
             return "ok", None
         except Exception as e:
             log.warning("encaminhar falhou: %r", e)
