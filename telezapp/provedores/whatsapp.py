@@ -15,6 +15,7 @@ O registro nunca grava texto de mensagens, telefones completos ou codigos.
 """
 import contextlib
 import ctypes
+import dataclasses
 import functools
 import hashlib
 import json
@@ -1225,12 +1226,43 @@ def indices_do_voto(opcoes, selecionados):
                    if bytes(h) in por_hash})
 
 
+def cabecalho_de_modelo(interna):
+    """(nome do campo, midia) do cabecalho de um modelo de empresa
+    (templateMessage) que traz documento, foto ou video; None se nao traz."""
+    try:
+        if not interna.HasField("templateMessage"):
+            return None
+        x = interna.templateMessage
+        for nome_h in ("hydratedTemplate", "hydratedFourRowTemplate"):
+            if not x.HasField(nome_h):
+                continue
+            h = getattr(x, nome_h)
+            for nome in ("documentMessage", "imageMessage", "videoMessage"):
+                if h.HasField(nome):
+                    return nome, getattr(h, nome)
+    except (ValueError, AttributeError):
+        pass
+    return None
+
+
 def conteudo_de(interna):
     """(tipo, texto, segundos, nome_arquivo, tamanho) ou None se a mensagem
     nao tem nada para mostrar (chaves, reacoes, controle)."""
     presentes = set(campos(interna))
     if not presentes or presentes <= SO_CONTROLE:
         return None
+    cab = cabecalho_de_modelo(interna)
+    if cab:
+        # modelo de empresa com anexo no cabecalho: a midia vira a mensagem
+        # e o texto e os botoes do modelo ficam como legenda
+        nome, x = cab
+        legenda = texto_estruturado(interna, presentes) or ""
+        if nome == "documentMessage":
+            return (m.DOCUMENTO, legenda, 0, x.fileName or x.title,
+                    x.fileLength)
+        if nome == "imageMessage":
+            return m.FOTO, legenda, 0, "", x.fileLength
+        return m.VIDEO, legenda, x.seconds, "", x.fileLength
     if interna.conversation:
         return m.TEXTO, interna.conversation, 0, "", 0
     if "extendedTextMessage" in presentes:
@@ -1408,14 +1440,19 @@ def ficha_de(interna):
                 return aninhada
     except (ValueError, AttributeError):
         pass
+    cab = cabecalho_de_modelo(interna)
     for nome in CAMPOS_MIDIA:
         try:
-            if not interna.HasField(nome):
+            if cab and cab[0] == nome:
+                origem = cab[1]
+            elif interna.HasField(nome):
+                origem = getattr(interna, nome)
+            else:
                 continue
         except (ValueError, AttributeError):
             continue
-        sub = type(getattr(interna, nome))()
-        sub.CopyFrom(getattr(interna, nome))
+        sub = type(origem)()
+        sub.CopyFrom(origem)
         for campo in ("contextInfo", "JPEGThumbnail", "caption"):
             try:
                 sub.ClearField(campo)
@@ -6679,6 +6716,7 @@ class ProvedorWhatsApp(Provedor):
         self._fila.put(self._limpar_status_antigos)
 
     PODE_PUBLICAR_STATUS = True
+    PODE_ENVIAR_FIGURINHA = True
 
     def publicar_status(self, texto, anexo=None, publico="contatos",
                         mencoes=()):
@@ -7411,7 +7449,7 @@ class ProvedorWhatsApp(Provedor):
         if ctx is None:
             return mensagem
         for nome in ("imageMessage", "videoMessage", "audioMessage",
-                     "documentMessage"):
+                     "documentMessage", "stickerMessage"):
             if mensagem.HasField(nome):
                 getattr(mensagem, nome).contextInfo.MergeFrom(ctx)
                 break
@@ -7454,7 +7492,8 @@ class ProvedorWhatsApp(Provedor):
     def _tipo_de_upload(anexo):
         from neonize.utils.enum import MediaType
         return {m.FOTO: MediaType.MediaImage, m.VIDEO: MediaType.MediaVideo,
-                m.VOZ: MediaType.MediaAudio, m.AUDIO: MediaType.MediaAudio
+                m.VOZ: MediaType.MediaAudio, m.AUDIO: MediaType.MediaAudio,
+                m.FIGURINHA: MediaType.MediaImage
                 }.get(anexo.tipo, MediaType.MediaDocument)
 
     def _enviar_midia_de_canal(self, conversa_id, anexo, legenda):
@@ -7491,7 +7530,7 @@ class ProvedorWhatsApp(Provedor):
         midia e lida inteira e enviada de uma vez."""
         from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
             AudioMessage, DocumentMessage, ImageMessage, Message,
-            VideoMessage)
+            StickerMessage, VideoMessage)
         if up is None:
             with open(anexo.caminho, "rb") as f:
                 dados = f.read()
@@ -7501,6 +7540,26 @@ class ProvedorWhatsApp(Provedor):
         if not canal:       # canal nao e cifrado: sem chave nem hash cifrado
             comum.update(fileEncSHA256=up.FileEncSHA256,
                          mediaKey=up.MediaKey)
+        if anexo.tipo == m.FIGURINHA:
+            figurinha = StickerMessage(
+                mimetype="image/webp", width=anexo.largura or 512,
+                height=anexo.altura or 512, isAnimated=anexo.animada,
+                **comum)
+            if anexo.audio_caminho:
+                # figurinha com som: o audio sobe a parte, com chave propria
+                from neonize.utils.enum import MediaType
+                with open(anexo.audio_caminho, "rb") as f:
+                    audio = self.cliente.upload(f.read(),
+                                                MediaType.MediaAudio)
+                figurinha.audioMessage.CopyFrom(AudioMessage(
+                    seconds=anexo.audio_segundos,
+                    mimetype=anexo.audio_mime or "audio/ogg; codecs=opus",
+                    URL=audio.url, directPath=audio.DirectPath,
+                    fileLength=audio.FileLength,
+                    fileSHA256=audio.FileSHA256,
+                    fileEncSHA256=audio.FileEncSHA256,
+                    mediaKey=audio.MediaKey))
+            return Message(stickerMessage=figurinha)
         if anexo.tipo == m.FOTO:
             return Message(imageMessage=ImageMessage(
                 caption=legenda or None, mimetype=anexo.mime or "image/jpeg",
@@ -7549,6 +7608,9 @@ class ProvedorWhatsApp(Provedor):
             jid = self._jid(conversa_id)
             prazo = self._prazo_da_conversa(conversa_id)
             canal = conversa_id.endswith("@newsletter")
+            if canal and anexo.tipo == m.FIGURINHA:
+                anexo = dataclasses.replace(anexo, tipo=m.FOTO,
+                                            audio_caminho="")
             if canal:
                 # canal: sem resposta a mensagem, sem mencao, sem prazo
                 resposta_a = ""
@@ -7582,7 +7644,7 @@ class ProvedorWhatsApp(Provedor):
             elif anexo.tipo == m.FOTO:
                 resp = self.cliente.send_image(jid, anexo.caminho,
                                                caption=legenda or None)
-            elif anexo.tipo in (m.VIDEO, m.VOZ, m.AUDIO):
+            elif anexo.tipo in (m.VIDEO, m.VOZ, m.AUDIO, m.FIGURINHA):
                 resp = self.cliente.send_message(
                     jid, self._mensagem_de_midia(anexo, legenda))
             else:

@@ -47,6 +47,10 @@ class Anexo:
     #                            convertido na hora de enviar)
     sem_conversao: bool = False   # colado: parece midia, mas nao deu para
     #                               converter; vai como documento
+    audio_caminho: str = ""    # figurinha com som: o audio embutido
+    audio_mime: str = ""
+    audio_segundos: int = 0
+    animada: bool = False      # figurinha animada
 
     @property
     def voz(self):
@@ -63,6 +67,47 @@ def anexo_de_dicionario(dados):
     (de outra versao) sao ignorados."""
     campos = {f.name for f in fields(Anexo)}
     return Anexo(**{k: v for k, v in dados.items() if k in campos})
+
+
+def dados_do_webp(caminho):
+    """(largura, altura, animada) de um WebP; (0, 0, False) se nao der para
+    ler."""
+    try:
+        with open(caminho, "rb") as f:
+            c = f.read(40)
+    except OSError:
+        return 0, 0, False
+    if len(c) < 30 or c[:4] != b"RIFF" or c[8:12] != b"WEBP":
+        return 0, 0, False
+    tipo = c[12:16]
+    if tipo == b"VP8X":
+        animada = bool(c[20] & 0x02)
+        return (int.from_bytes(c[24:27], "little") + 1,
+                int.from_bytes(c[27:30], "little") + 1, animada)
+    if tipo == b"VP8 ":
+        return (int.from_bytes(c[26:28], "little") & 0x3FFF,
+                int.from_bytes(c[28:30], "little") & 0x3FFF, False)
+    if tipo == b"VP8L" and c[20] == 0x2F:
+        bits = int.from_bytes(c[21:25], "little")
+        return (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1, False
+    return 0, 0, False
+
+
+def como_figurinha(anexo, audio_caminho="", audio_segundos=0):
+    """O mesmo arquivo, enviado como figurinha (so vale para WebP): leva o
+    tamanho e se e animada, e o audio embutido quando ha."""
+    if anexo.tipo != m.FOTO or os.path.splitext(
+            anexo.caminho)[1].lower() != ".webp":
+        return anexo
+    largura, altura, animada = dados_do_webp(anexo.caminho)
+    audio = audio_caminho if audio_caminho and os.path.isfile(
+        audio_caminho) else ""
+    return replace(
+        anexo, tipo=m.FIGURINHA, mime="image/webp",
+        largura=largura or 512, altura=altura or 512, animada=animada,
+        audio_caminho=audio, audio_segundos=audio_segundos if audio else 0,
+        audio_mime=(MIME_VOZ if os.path.splitext(audio)[1].lower() in
+                    EXT_OGG else _mime(audio, MIME_VOZ)) if audio else "")
 
 
 def _mime(caminho, padrao="application/octet-stream"):

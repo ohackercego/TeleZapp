@@ -7,6 +7,14 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## 2026.12.1.0
+
+- **Modelo de empresa com PDF, foto ou vídeo no cabeçalho vira mídia** (`provedores/whatsapp.py::cabecalho_de_modelo`, `conteudo_de`, `ficha_de`): o `templateMessage.hydratedTemplate` com `documentMessage`/`imageMessage`/`videoMessage` era lido só como texto, sem anexo nem botões de salvar/baixar. Agora a mensagem tem o tipo da mídia, o texto e os botões do modelo ficam como legenda e a ficha guarda o anexo para baixar. Relato do Feedback de 01/12 (com log).
+
+- **Busca por critérios acha pelo telefone** (`nucleo/busca.py::_digitos_de_telefone`, `_telefone_casa`): "Conversa com … no nome" e "De quem tem … no nome" também casam com o telefone do endereço do WhatsApp (`…@s.whatsapp.net`) quando o texto digitado parece um telefone (só dígitos, `+`, espaços, parênteses, traços; 4 dígitos ou mais), com ou sem o código do país. Conversas por `@lid` e do Telegram seguem só pelo nome.
+
+- **Encaminhar figurinha para o WhatsApp sai como figurinha, com o som** (`midia/envio.py::como_figurinha`, `dados_do_webp`; `provedores/whatsapp.py::_mensagem_de_midia`; `nucleo/encaminhar.py`; `interface/janela.py::_encaminhar`, `_enviar_um_item`): antes qualquer figurinha encaminhada saía como foto. Agora vai como `stickerMessage` (tamanho e animação lidos do WebP), e a figurinha com som leva o áudio embutido (`stickerMessage.audioMessage`, enviado a parte com chave própria); o áudio é baixado antes de escolher o destino, e se não puder, vai só a imagem (com aviso). Para canal do WhatsApp e para o Telegram segue como foto, como antes. Criar figurinha com som continua fora. Sem teste ao vivo: não se sabe ainda se o WhatsApp mostra o som na figurinha enviada.
+
 ## 2026.11.30.0
 
 - **Meta AI volta, como provedor das listas** (`nucleo/ia/externos.py`, `bot:meta`; `interface/janela.py::_meta_ai_para`; `interface/configuracoes.py`): item "Meta AI (pela conta do WhatsApp)" nas listas de voz e áudio, imagens e figurinhas e vídeos, na posição escolhida entre os provedores e os bots; marcado, é tentado nessa vez. Sem @nome nem número (usa a conta do WhatsApp conectada); Configurar só diz isso e a privacidade. Se falhar ou pedir os termos pelo celular, segue a ordem da lista. A caixa antiga `ia_meta_primeiro` não volta; `externos.migrar` já a trata (quem a tinha marcada em versão anterior à 29.0 entra com a Meta na frente). Pedido do usuário depois de muitas reclamações pela retirada na 29.0.

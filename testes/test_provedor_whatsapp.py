@@ -2118,6 +2118,28 @@ def test_apagar_mensagem_aqui_avisa_o_whatsapp(amb):
     assert not amb.p.apagar_mensagem(outra, para_todos=True)  # so as minhas
 
 
+def test_modelo_de_empresa_com_pdf_no_cabecalho_vira_documento():
+    doc = E.DocumentMessage(fileName="proposta.pdf", fileLength=555,
+                            mimetype="application/pdf", directPath="/d",
+                            mediaKey=b"k" * 32)
+    h = E.TemplateMessage.HydratedFourRowTemplate(
+        documentMessage=doc, hydratedContentText="Segue o contrato")
+    interna = E.Message(templateMessage=E.TemplateMessage(
+        hydratedTemplate=h))
+    tipo, texto, _, arquivo, tam = wa.conteudo_de(interna)
+    assert (tipo, arquivo, tam) == (m.DOCUMENTO, "proposta.pdf", 555)
+    assert "Segue o contrato" in texto
+    ficha = wa.ficha_de(interna)
+    assert E.Message.FromString(ficha).documentMessage.fileName == \
+        "proposta.pdf"
+    assert wa.mime_da_ficha(ficha) == "application/pdf"
+    # sem anexo no cabecalho continua sendo so texto
+    so_texto = E.Message(templateMessage=E.TemplateMessage(
+        hydratedTemplate=E.TemplateMessage.HydratedFourRowTemplate(
+            hydratedContentText="Oi")))
+    assert wa.conteudo_de(so_texto)[0] == m.TEXTO
+    assert wa.ficha_de(so_texto) is None
+
 
 def test_tipos_novos_ganham_texto_e_o_de_edicao_nao_vira_mensagem():
     video = E.VideoMessage(seconds=7, fileLength=1234, caption="")
@@ -6167,3 +6189,46 @@ def test_texto_encaminhado_leva_o_rotulo_de_encaminhada(amb):
         amb.p._mensagem_de_texto("120363@g.us", "@all oi", ""))
     ctx = com_ctx.extendedTextMessage.contextInfo
     assert ctx.isForwarded and ctx.nonJIDMentions == 1
+
+
+def test_figurinha_com_som_sai_como_stickermessage_com_audio(tmp_path):
+    import types as _t
+    from telezapp.midia import envio
+    from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import Message
+    figura = tmp_path / "f.webp"
+    figura.write_bytes(b"RIFF....WEBP")
+    audio = tmp_path / "f-audio.ogg"
+    audio.write_bytes(b"OggS")
+
+    def up(nome):
+        return _t.SimpleNamespace(
+            url="https://x/" + nome, DirectPath="/d/" + nome, FileLength=9,
+            FileSHA256=b"s" + nome.encode(), FileEncSHA256=b"e" + nome.encode(),
+            MediaKey=b"k" + nome.encode(), Handle="")
+
+    class Cliente:
+        def upload(self, dados, tipo=None):
+            return up("audio" if dados == b"OggS" else "imagem")
+    p = object.__new__(wa.ProvedorWhatsApp)
+    p.cliente = Cliente()
+    anexo = envio.Anexo(str(figura), m.FIGURINHA, "f.webp", "image/webp", 12,
+                        largura=300, altura=200, animada=True,
+                        audio_caminho=str(audio), audio_mime="audio/ogg; "
+                        "codecs=opus", audio_segundos=4)
+    msg = p._mensagem_de_midia(anexo, "")
+    assert msg.HasField("stickerMessage")
+    s = msg.stickerMessage
+    assert (s.mimetype, s.width, s.height, s.isAnimated) == (
+        "image/webp", 300, 200, True)
+    assert s.mediaKey == b"kimagem"
+    assert s.audioMessage.seconds == 4 and s.audioMessage.mediaKey == b"kaudio"
+    assert s.audioMessage.URL == "https://x/audio"
+    # sem audio: so a figurinha
+    sem = p._mensagem_de_midia(__import__("dataclasses").replace(
+        anexo, audio_caminho=""), "")
+    assert not sem.stickerMessage.HasField("audioMessage")
+    # com contexto (resposta, temporaria), o contexto entra na figurinha
+    from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import ContextInfo
+    com = p._com_contexto(msg, ContextInfo(isForwarded=True))
+    assert Message.FromString(com.SerializeToString()).stickerMessage \
+        .contextInfo.isForwarded

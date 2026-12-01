@@ -27,6 +27,8 @@ class Item:
     nome_arquivo: str = ""
     origem: tuple = ()         # (conta_id, conversa_id, id) da mensagem original
     legenda_ia: str = ""       # descricao da IA, usada de legenda se nao ha outra
+    caminho_audio: str = ""    # figurinha com som: o audio embutido, ja baixado
+    segundos_audio: int = 0
 
 
 MIDIAS = (m.FOTO, m.VIDEO, m.VOZ, m.AUDIO, m.DOCUMENTO, m.FIGURINHA)
@@ -50,12 +52,24 @@ def legenda_da_ia(msg):
     return texto
 
 
-def preparar(msg, caminho_da_midia, com_ia=False):
+def tem_audio_embutido(msg):
+    """Figurinha com som (o audio vem dentro dela)."""
+    return msg.tipo == m.FIGURINHA and bool(msg.segundos)
+
+
+def preparar(msg, caminho_da_midia, com_ia=False, caminho_do_audio=None):
     """Como `_preparar`, e anota de onde a mensagem veio (`origem`). `com_ia`:
-    sem legenda, a descricao feita pela IA vai de legenda (`legenda_ia`)."""
+    sem legenda, a descricao feita pela IA vai de legenda (`legenda_ia`).
+    `caminho_do_audio(msg)`: o audio ja baixado de uma figurinha com som, ou
+    None (a figurinha segue so com a imagem)."""
     item, motivo = _preparar(msg, caminho_da_midia)
     if item is not None:
         item.origem = (msg.conta_id, msg.conversa_id, msg.id)
+        if caminho_do_audio is not None and tem_audio_embutido(msg):
+            audio = caminho_do_audio(msg)
+            if audio and os.path.isfile(audio):
+                item.caminho_audio = audio
+                item.segundos_audio = int(msg.segundos)
         if com_ia and item.tipo == "arquivo" and not item.texto:
             item.legenda_ia = legenda_da_ia(msg)
     return item, motivo

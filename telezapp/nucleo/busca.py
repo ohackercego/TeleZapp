@@ -237,6 +237,26 @@ def ler_numero(texto):
 
 
 # ---------------------------------------------------------------- busca
+def _digitos_de_telefone(texto):
+    """Os dígitos de um telefone digitado ('+55 (51) 99999-8888' vira
+    '5551999998888'); "" se o texto não parece um telefone (tem letras ou
+    menos de 4 dígitos)."""
+    texto = (texto or "").strip()
+    if not texto or any(not (c.isdigit() or c in "+ ()-.") for c in texto):
+        return ""
+    digitos = "".join(c for c in texto if c.isdigit())
+    return digitos if len(digitos) >= 4 else ""
+
+
+def _telefone_casa(digitos, endereco):
+    """Os dígitos digitados aparecem no telefone de um endereço do WhatsApp
+    ('5551999998888@s.whatsapp.net'); sem código do país ou com ele."""
+    if not digitos:
+        return False
+    usuario, _, dominio = (endereco or "").partition("@")
+    return dominio == "s.whatsapp.net" and digitos in usuario
+
+
 def _tem_ia(extras):
     return bool((extras.get("ia") or {}).get("texto"))
 
@@ -329,6 +349,8 @@ def buscar(banco, c, agora=None):
     palavras = [termo] if c.frase_exata and termo else termo.split()
     autor = normalizar(c.autor_contem).strip()
     nome_da_conversa = normalizar(c.conversa_contem).strip()
+    fone_da_conversa = _digitos_de_telefone(c.conversa_contem)
+    fone_do_autor = _digitos_de_telefone(c.autor_contem)
     achados = []
     for x, conv in banco.buscar_mensagens(
             contas=c.contas, servicos=c.servicos,
@@ -338,16 +360,22 @@ def buscar(banco, c, agora=None):
             tamanho_min=c.tamanho_min, tamanho_max=c.tamanho_max,
             estados=c.estados_de_envio,
             mais_antigas_primeiro=c.mais_antigas_primeiro, agora=agora):
-        if nome_da_conversa and nome_da_conversa not in normalizar(conv.nome):
+        if nome_da_conversa and nome_da_conversa not in normalizar(
+                conv.nome) and not _telefone_casa(fone_da_conversa, conv.id):
             continue
         extras = m.extras_de(x)
         if not _tipo_confere(c.tipos_de_mensagem, x, extras):
             continue
         if any(not _caracteristica(n, x, extras) for n in c.caracteristicas):
             continue
-        if autor and not any(autor in normalizar(q) for q in (
-                (m.VOCE, m.meu_nome()) if x.minha
-                else (x.autor or conv.nome,))):
+        if autor and not (
+                any(autor in normalizar(q) for q in (
+                    (m.VOCE, m.meu_nome()) if x.minha
+                    else (x.autor or conv.nome,)))
+                or (not x.minha and (
+                    _telefone_casa(fone_do_autor, x.remetente) or (
+                        conv.tipo == "privada" and
+                        _telefone_casa(fone_do_autor, conv.id))))):
             continue
         if palavras:
             texto = normalizar(texto_pesquisavel(x, extras))
