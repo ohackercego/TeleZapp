@@ -545,6 +545,30 @@ def test_mensagem_que_o_telezapp_entende_nao_diz_sem_suporte():
 
 
 # ------------------------------------------------------------- encaminhar
+def test_encaminhar_leva_a_descricao_da_ia_so_sem_legenda_e_se_ligado(tmp_path):
+    import json
+    from telezapp.nucleo import encaminhar as enc
+    arq = tmp_path / "f.jpg"
+    arq.write_bytes(b"JPG")
+    ia = json.dumps({"ia": {"texto": "um gato\nno sofa", "genero": "imagem"}})
+    foto = msg(tipo=m.FOTO, texto="", extras=ia)
+    desligado, _ = enc.preparar(foto, lambda x: str(arq))
+    assert desligado.legenda_ia == ""
+    ligado, _ = enc.preparar(foto, lambda x: str(arq), com_ia=True)
+    assert ligado.texto == "" and ligado.legenda_ia == "Descrição: um gato no sofa"
+    com_legenda, _ = enc.preparar(msg(tipo=m.FOTO, texto="praia", extras=ia),
+                                  lambda x: str(arq), com_ia=True)
+    assert com_legenda.texto == "praia" and com_legenda.legenda_ia == ""
+    voz, _ = enc.preparar(msg(tipo=m.VOZ, extras=json.dumps(
+        {"ia": {"texto": "oi", "genero": "audio"}})), lambda x: str(arq),
+        com_ia=True)
+    assert voz.legenda_ia == ""
+    longa = json.dumps({"ia": {"texto": "a" * 3000, "genero": "imagem"}})
+    f, _ = enc.preparar(msg(tipo=m.FOTO, extras=longa), lambda x: str(arq),
+                        com_ia=True)
+    assert len(f.legenda_ia) <= enc.LIMITE_LEGENDA_IA + 1
+
+
 def test_encaminhar_prepara_texto_midia_baixada_e_explica_o_resto(tmp_path):
     from telezapp.nucleo import encaminhar as enc
     arq = tmp_path / "f.jpg"

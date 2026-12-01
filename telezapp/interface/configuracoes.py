@@ -919,6 +919,12 @@ class DialogoConfiguracoes(wx.Dialog):
         """O que a lista diz de um provedor depois do nome: se a chave está
         guardada e o modelo (ou o @nome e o número do bot)."""
         from telezapp.nucleo.ia import catalogo, externos
+        if chave == externos.META:
+            ha = any(d.get("servico") == "whatsapp"
+                     and d.get("ativa", True) is not False
+                     for d in self.modelo.cfg.contas())
+            return ("pela conta do WhatsApp" if ha
+                    else "sem conta do WhatsApp conectada")
         if externos.e_externo(chave):
             opcao = next(o for o in config.OPCOES
                          if o.chave == externos.OPCAO_DO_BOT[chave])
@@ -1007,7 +1013,14 @@ class DialogoConfiguracoes(wx.Dialog):
         chave = self._ia_chave()
         if chave is None:
             return
-        if externos.e_externo(chave):
+        if chave == externos.META:
+            self._ia_dizer(
+                "A Meta AI não tem o que configurar: usa a conversa dela na "
+                "sua conta do WhatsApp conectada. Marque para ligar. "
+                "Privacidade: cada arquivo vai para a Meta, e o pedido "
+                "aparece na conversa com a Meta AI. Se ela pedir para "
+                "aceitar os termos pelo celular, vale a ordem da lista.")
+        elif externos.e_externo(chave):
             self._configurar_bot_ia(chave)
         else:
             self._configurar_provedor_ia(chave)

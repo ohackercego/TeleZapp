@@ -1,6 +1,7 @@
 """Os bots de descricao, transcricao e traducao (Telegram e WhatsApp), que
-aparecem nas listas de provedores: os de descrever e transcrever nas listas
-de audio, imagem e video; o tradutor na de traducao. Ficam na ordem que a pessoa
+aparecem nas listas de provedores: os de descrever e transcrever (e a Meta AI,
+pela conta do WhatsApp) nas listas de audio, imagem e video; o tradutor na de
+traducao. Ficam na ordem que a pessoa
 escolher junto com os provedores de IA. Sem wx.
 
 Na lista (`ia_ordem[tarefa]`) cada um tem uma chave com prefixo "bot:";
@@ -11,16 +12,18 @@ from telezapp.nucleo.ia import catalogo
 
 TELEGRAM, WHATSAPP = "bot:telegram", "bot:whatsapp"
 TRADUCAO = "bot:traducao"
-CHAVES = (TELEGRAM, WHATSAPP, TRADUCAO)
+META = "bot:meta"           # a Meta AI: sem @nome nem numero, usa a conta
+CHAVES = (TELEGRAM, WHATSAPP, META, TRADUCAO)
 NOMES = {TELEGRAM: "Bot do Telegram", WHATSAPP: "Bot do WhatsApp",
+         META: "Meta AI (pela conta do WhatsApp)",
          TRADUCAO: "Bot tradutor do Telegram (só traduz)"}
 OPCAO_LIGA = {TELEGRAM: "ia_bot_primeiro", WHATSAPP: "ia_bot_whatsapp_primeiro",
-              TRADUCAO: "ia_bot_traduzir"}
+              META: "ia_meta_primeiro", TRADUCAO: "ia_bot_traduzir"}
 # a opcao que guarda o @nome (ou o numero) de cada bot
 OPCAO_DO_BOT = {TELEGRAM: "ia_bot_nome", WHATSAPP: "ia_bot_whatsapp_numero",
                 TRADUCAO: "ia_bot_traducao_nome"}
 TAREFAS = (catalogo.AUDIO, catalogo.IMAGEM, catalogo.VIDEO)
-TAREFAS_DE = {TELEGRAM: TAREFAS, WHATSAPP: TAREFAS,
+TAREFAS_DE = {TELEGRAM: TAREFAS, WHATSAPP: TAREFAS, META: TAREFAS,
               TRADUCAO: (catalogo.TRADUCAO,)}
 
 
@@ -33,7 +36,7 @@ def da_tarefa(tarefa):
     return [(c, NOMES[c]) for c in CHAVES if tarefa in TAREFAS_DE[c]]
 
 
-def migrar(ordens, ligado, chaves=(TELEGRAM, WHATSAPP)):
+def migrar(ordens, ligado, chaves=(TELEGRAM, WHATSAPP, META)):
     """Quem ja estava ligado nas opcoes (antes de os bots irem para as
     listas) entra na frente da lista de cada tarefa, como era. `ligado(chave)`
     diz se a opcao esta marcada; `chaves` e quais bots olhar. Devolve o

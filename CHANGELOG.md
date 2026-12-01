@@ -7,6 +7,14 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## 2026.11.30.0
+
+- **Meta AI volta, como provedor das listas** (`nucleo/ia/externos.py`, `bot:meta`; `interface/janela.py::_meta_ai_para`; `interface/configuracoes.py`): item "Meta AI (pela conta do WhatsApp)" nas listas de voz e áudio, imagens e figurinhas e vídeos, na posição escolhida entre os provedores e os bots; marcado, é tentado nessa vez. Sem @nome nem número (usa a conta do WhatsApp conectada); Configurar só diz isso e a privacidade. Se falhar ou pedir os termos pelo celular, segue a ordem da lista. A caixa antiga `ia_meta_primeiro` não volta; `externos.migrar` já a trata (quem a tinha marcada em versão anterior à 29.0 entra com a Meta na frente). Pedido do usuário depois de muitas reclamações pela retirada na 29.0.
+
+- **O que se copia continua na área de transferência depois de fechar o TeleZapp** (`wx.TheClipboard.Flush()` logo após cada `SetData`, em `janela.py`, `busca.py`, `busca_canais.py`, `enquete.py` e `detalhes.py`): no Windows o wxPython copia por OLE, que guarda só uma referência ao programa, e ao fechar o texto sumia. Só copiar logs e o botão de Colaborar já chamavam o Flush. Relato de um programador que teve o mesmo problema em outro programa; sem teste ao vivo.
+
+- **Descrição da IA como legenda ao encaminhar** (`config.py` `ia_ao_encaminhar`, desligada por padrão; `nucleo/encaminhar.py::legenda_da_ia`, `Item.legenda_ia`; `interface/janela.py::_enviar_um_item`): foto ou vídeo sem legenda que já foi descrito pela IA leva "Descrição: ..." de legenda (até 1000 letras). Com legenda, nada muda. Voz, áudio, figurinha, PDF e status ficam de fora (sem legenda ou limite curto). No Telegram, mesma conta, com o rótulo ligado, a mídia com descrição sai como mensagem nova (o encaminhamento original não aceita texto).
+
 ## 2026.11.29.0
 
 - **Provedores de IA em lista por tarefa** (`interface/configuracoes.py`, `nucleo/ia`): caixa Tarefa (voz, imagem, vídeo, PDF, texto, tradução) e lista no molde de sons/atalhos, com ativar, Configurar, Subir e Descer; substitui os botões por mídia/provedor e `DialogoOrdemIA`. Bots do Telegram e do WhatsApp (`externos.py`, `bot:telegram`, `bot:whatsapp`) entram nas listas de voz, imagem e vídeo.
