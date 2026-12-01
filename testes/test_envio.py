@@ -156,3 +156,43 @@ def test_atalho_do_google_drive_e_recusado_com_explicacao(tmp_path):
     with pytest.raises(envio.ErroEnvio) as e:
         envio.preparar(str(g), como_documento=True)
     assert "Google Drive" in str(e.value) and "Relatorio.gdoc" in str(e.value)
+
+
+def _webp_simples(caminho, largura=512, altura=400, animada=False):
+    """Um WebP minimo (so o cabecalho VP8X, que e o que se le)."""
+    corpo = bytearray(b"WEBP" + b"VP8X" + (10).to_bytes(4, "little"))
+    corpo += bytes([0x02 if animada else 0]) + b"\0\0\0"
+    corpo += (largura - 1).to_bytes(3, "little")
+    corpo += (altura - 1).to_bytes(3, "little")
+    dados = b"RIFF" + len(corpo).to_bytes(4, "little") + bytes(corpo)
+    with open(caminho, "wb") as f:
+        f.write(dados + b"\0" * 8)
+    return str(caminho)
+
+
+def test_webp_traz_tamanho_e_se_e_animado(tmp_path):
+    assert envio.dados_do_webp(_webp_simples(tmp_path / "a.webp")) == (
+        512, 400, False)
+    assert envio.dados_do_webp(
+        _webp_simples(tmp_path / "b.webp", 100, 90, True)) == (100, 90, True)
+    (tmp_path / "x.webp").write_bytes(b"nao e webp")
+    assert envio.dados_do_webp(str(tmp_path / "x.webp")) == (0, 0, False)
+
+
+def test_webp_vira_figurinha_com_o_audio_embutido(tmp_path):
+    foto = envio.preparar(_webp_simples(tmp_path / "f.webp"))
+    assert foto.tipo == m.FOTO
+    audio = tmp_path / "f-audio.ogg"
+    audio.write_bytes(b"OggS")
+    a = envio.como_figurinha(foto, str(audio), 3)
+    assert a.tipo == m.FIGURINHA and a.mime == "image/webp"
+    assert (a.largura, a.altura, a.animada) == (512, 400, False)
+    assert a.audio_caminho == str(audio) and a.audio_segundos == 3
+    assert a.audio_mime == "audio/ogg; codecs=opus"
+    # sem o arquivo do audio, vai so a imagem
+    sem = envio.como_figurinha(foto, str(tmp_path / "nao.ogg"), 3)
+    assert sem.tipo == m.FIGURINHA and not sem.audio_caminho
+    # so WebP vira figurinha
+    (tmp_path / "g.jpg").write_bytes(b"\xff\xd8\xff" + b"0" * 20)
+    jpg = envio.preparar(str(tmp_path / "g.jpg"))
+    assert envio.como_figurinha(jpg).tipo == jpg.tipo

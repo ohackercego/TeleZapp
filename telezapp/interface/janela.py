@@ -4381,7 +4381,37 @@ class Janela(wx.Frame):
         prov.fixar_mensagem(x, fixar, segundos)
 
     # ======================================================= encaminhar
-    def _encaminhar(self, msgs=None):
+    def _baixar_audios_de_figurinhas(self, msgs, todas):
+        """Figurinhas com som a encaminhar: baixa o audio embutido de cada uma
+        (so as que ainda nao o tem) e segue com o encaminhamento. Se algum nao
+        puder ser baixado, a figurinha vai so com a imagem."""
+        def trabalho():
+            falhou = 0
+            for x in msgs:
+                prov = self.contas.provedor(x.conta_id) if self.contas else None
+                try:
+                    if prov is None:
+                        raise ErroMidia("sem conta")
+                    prov.baixar_audio_da_figurinha(x, lambda: False)
+                except Exception as e:
+                    falhou += 1
+                    log.info("áudio da figurinha (encaminhar): %s",
+                             type(e).__name__)
+
+            def seguir():
+                if falhou:
+                    self.fala.falar(
+                        "O áudio de %s não pôde ser baixado; %s só com a "
+                        "imagem." % (
+                            "uma figurinha" if falhou == 1 else
+                            "%d figurinhas" % falhou,
+                            "ela vai" if falhou == 1 else "elas vão"))
+                self._encaminhar(todas, audios=True)
+            wx.CallAfter(seguir)
+        threading.Thread(target=trabalho, daemon=True,
+                         name="figurinha-audio-enc").start()
+
+    def _encaminhar(self, msgs=None, audios=False):
         """Reenvia a mensagem selecionada (ou as marcadas) para as conversas
         que a pessoa escolher, de qualquer conta conectada. Midia so sai se
         ja foi baixada."""
@@ -4397,11 +4427,23 @@ class Janela(wx.Frame):
         if not msgs:
             self.fala.falar("Selecione uma mensagem.")
             return
+        if not audios:
+            sem_audio = [x for x in msgs if enc.tem_audio_embutido(x)
+                         and not armazem.audio_baixado(x)
+                         and self._caminho_da_midia(x)
+                         and not m.extras_de(x)["apagada"]]
+            if sem_audio:
+                self.fala.falar("Baixando o áudio de %s..." % (
+                    "uma figurinha" if len(sem_audio) == 1 else
+                    "%d figurinhas" % len(sem_audio)), interromper=True)
+                self._baixar_audios_de_figurinhas(sem_audio, msgs)
+                return
         itens, pulados = [], []
         for x in sorted(msgs, key=lambda y: y.data):
             item, motivo = enc.preparar(
                 x, self._caminho_da_midia,
-                com_ia=bool(self.cfg.get("ia_ao_encaminhar")))
+                com_ia=bool(self.cfg.get("ia_ao_encaminhar")),
+                caminho_do_audio=armazem.audio_baixado)
             if item is None:
                 pulados.append(motivo)
             else:
@@ -4533,6 +4575,10 @@ class Janela(wx.Frame):
                     # voz que nao e Ogg/Opus: segue como arquivo
                     anexo = envio.preparar(item.caminho,
                                            nome=item.nome_arquivo)
+                if item.tipo_midia == m.FIGURINHA and getattr(
+                        prov, "PODE_ENVIAR_FIGURINHA", False):
+                    anexo = envio.como_figurinha(
+                        anexo, item.caminho_audio, item.segundos_audio)
                 prov.enviar_arquivo(conversa_id, anexo,
                                     item.texto or item.legenda_ia,
                                     encaminhada=rotulo)

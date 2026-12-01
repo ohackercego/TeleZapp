@@ -66,6 +66,17 @@ def caminho_base_audio(msg):
     return caminho_base(msg) + "-audio"
 
 
+def audio_baixado(msg):
+    """Caminho do audio embutido numa figurinha, se ja foi baixado; senao
+    None."""
+    import glob
+    base = caminho_base_audio(msg)
+    for caminho in sorted(glob.glob(glob.escape(base) + ".*")):
+        if not caminho.endswith(".parte") and os.path.isfile(caminho):
+            return caminho
+    return None
+
+
 def nome_para_copiar(msg, caminho):
     """O nome que a midia tem ao ser colada: o que quem enviou deu ao arquivo,
     sem o codigo da mensagem que o armazem poe na frente ("<codigo>_nome"). Sem

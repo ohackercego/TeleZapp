@@ -138,6 +138,34 @@ def test_quem_enviou(banco):
     assert ids(banco, autor_contem="voce") == [2]
 
 
+def test_conversa_e_autor_tambem_casam_pelo_telefone(tmp_path):
+    b = Banco(str(tmp_path / "t.db"))
+    b.salvar_conversas([
+        m.Conversa("w1", "5551999998888@s.whatsapp.net", "Ana", "whatsapp",
+                   "privada"),
+        m.Conversa("w1", "grupo1@g.us", "Turma", "whatsapp", "grupo"),
+        m.Conversa("t1", "55519999", "Rui", "telegram", "privada"),
+    ])
+    b.salvar_mensagens([
+        msg("w1", "5551999998888@s.whatsapp.net", 1, "oi", dias=1),
+        msg("w1", "grupo1@g.us", 2, "ola", dias=1, autor="Bia",
+            remetente="5521988887777@s.whatsapp.net"),
+        msg("t1", "55519999", 3, "tchau", dias=1),
+    ])
+
+    def achar(**k):
+        return sorted(int(a.mensagem.id) for a in busca.buscar(
+            b, busca.Criterios(**k), agora=HOJE))
+    assert achar(conversa_contem="+55 (51) 99999-8888") == [1]
+    assert achar(conversa_contem="51 99999-8888") == [1]
+    assert achar(conversa_contem="ana") == [1]
+    assert achar(conversa_contem="55519999") == [1]   # nao casa o id do Telegram
+    assert achar(autor_contem="21 98888-7777") == [2]
+    assert achar(autor_contem="bia") == [2]
+    assert achar(autor_contem="+55 51 99999-8888") == [1]   # conversa privada
+    assert achar(conversa_contem="123") == []
+
+
 def test_periodo(banco):
     de = HOJE - 2 * DIA
     assert ids(banco, data_de=de - 3600) == [1, 2, 4, 11, 14]
