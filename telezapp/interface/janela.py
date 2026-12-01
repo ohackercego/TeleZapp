@@ -4399,7 +4399,9 @@ class Janela(wx.Frame):
             return
         itens, pulados = [], []
         for x in sorted(msgs, key=lambda y: y.data):
-            item, motivo = enc.preparar(x, self._caminho_da_midia)
+            item, motivo = enc.preparar(
+                x, self._caminho_da_midia,
+                com_ia=bool(self.cfg.get("ia_ao_encaminhar")))
             if item is None:
                 pulados.append(motivo)
             else:
@@ -4511,6 +4513,7 @@ class Janela(wx.Frame):
         try:
             conta = getattr(getattr(prov, "conta", None), "id", None)
             if rotulo and item.origem and conta == item.origem[0] and \
+                    not item.legenda_ia and \
                     getattr(prov, "PODE_ENCAMINHAR_ORIGINAL", False) and \
                     "#" not in conversa_id and "#" not in item.origem[1]:
                 # mesma conta do Telegram: encaminha de verdade
@@ -4530,7 +4533,8 @@ class Janela(wx.Frame):
                     # voz que nao e Ogg/Opus: segue como arquivo
                     anexo = envio.preparar(item.caminho,
                                            nome=item.nome_arquivo)
-                prov.enviar_arquivo(conversa_id, anexo, item.texto,
+                prov.enviar_arquivo(conversa_id, anexo,
+                                    item.texto or item.legenda_ia,
                                     encaminhada=rotulo)
             return "ok", None
         except Exception as e:
@@ -8696,6 +8700,7 @@ class Janela(wx.Frame):
         if wx.TheClipboard.Open():
             try:
                 wx.TheClipboard.SetData(wx.TextDataObject(texto))
+                wx.TheClipboard.Flush()    # continua ali depois de fechar o app
             finally:
                 wx.TheClipboard.Close()
         self.fala.falar(aviso)
@@ -10152,6 +10157,20 @@ class Janela(wx.Frame):
     # e o mesmo robo)
     META_AI = "867051314767696@bot"
 
+    # O que se pede a Meta AI (ela le portugues; pedidos curtos)
+    PEDIDOS_META_AI = {
+        "audio": "Transcreva este áudio palavra por palavra, sem "
+                 "comentários e sem resumir. Só a transcrição.",
+        "imagem": "Descreva esta imagem em detalhes para uma pessoa cega: "
+                  "o que aparece, as cores, as pessoas e todo texto escrito "
+                  "nela.",
+        "figurinha": "Descreva esta figurinha para uma pessoa cega, com o "
+                     "texto escrito nela, se houver.",
+        "quadros": "Estes são quadros de um vídeo, em ordem, da esquerda "
+                   "para a direita e de cima para baixo. Descreva o vídeo "
+                   "para uma pessoa cega.",
+    }
+
     @seguro
     def _ia_tem(self, provedor):
         return self.cofre_ia.tem(provedor)
@@ -10218,6 +10237,41 @@ class Janela(wx.Frame):
         executar.video_inteiro = True
         return executar
 
+    def _meta_ai_para(self, genero):
+        """O executor da Meta AI (roda fora da janela) se o genero serve e ha
+        uma conta do WhatsApp conectada; senao None. Quem a liga e estar
+        marcada na lista de provedores."""
+        if genero not in ("audio", "imagem", "figurinha", "video"):
+            return None
+        prov = self._conta_para_meta_ai()
+        if prov is None:
+            return None
+
+        def executar(midia, instrucoes, pergunta):
+            voz = midia.genero == "audio"
+            tipo = "quadros" if midia.nome == "quadros.jpg" else midia.genero
+            ext = os.path.splitext(midia.nome)[1] or {
+                "audio": ".ogg", "imagem": ".jpg",
+                "figurinha": ".webp"}.get(midia.genero, ".bin")
+            caminho = os.path.join(config.pasta_temporaria(),
+                                   "meta-ai-%d%s" % (time.time() * 1000, ext))
+            with open(caminho, "wb") as f:
+                f.write(midia.dados)
+            try:
+                return prov.perguntar_meta_ai(
+                    caminho, voz, self.PEDIDOS_META_AI.get(
+                        tipo, self.PEDIDOS_META_AI["imagem"]))
+            except RuntimeError as e:
+                raise ErroIA("tempo" if "tempo" in str(e) else "provedor",
+                             "Meta AI: %s." % e)
+            finally:
+                try:
+                    os.remove(caminho)
+                except OSError:
+                    pass
+        executar.nome = "Meta AI"
+        return executar
+
     def _bot_whatsapp_para(self, genero):
         """O executor do bot do WhatsApp (roda fora da janela) se ha um
         numero e uma conta do WhatsApp conectada; senao None. Quem o liga e
@@ -10260,7 +10314,8 @@ class Janela(wx.Frame):
         tarefa = cat_ia.TAREFA_DO_GENERO[genero]
         ordem = (self.cfg.get("ia_ordem") or {}).get(tarefa, [])
         quem = {externos.TELEGRAM: self._bot_telegram_para,
-                externos.WHATSAPP: self._bot_whatsapp_para}
+                externos.WHATSAPP: self._bot_whatsapp_para,
+                externos.META: self._meta_ai_para}
         achados = {}
         for chave in ordem:
             if chave in quem and chave not in achados:
@@ -10916,6 +10971,7 @@ class Janela(wx.Frame):
         if wx.TheClipboard.Open():
             try:
                 wx.TheClipboard.SetData(dados)
+                wx.TheClipboard.Flush()    # continua ali depois de fechar o app
             finally:
                 wx.TheClipboard.Close()
             self.fala.falar("Mídia copiada.")
@@ -10951,6 +11007,7 @@ class Janela(wx.Frame):
         if wx.TheClipboard.Open():
             try:
                 wx.TheClipboard.SetData(wx.TextDataObject(texto))
+                wx.TheClipboard.Flush()    # continua ali depois de fechar o app
             finally:
                 wx.TheClipboard.Close()
         self.fala.falar("Texto de depuração copiado.")

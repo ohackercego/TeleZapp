@@ -365,6 +365,16 @@ OPCOES = (
           "quem a escreveu. Para outra conta do Telegram, ou vindo do WhatsApp, "
           "o Telegram não tem como mostrar o aviso. "
           "Desmarcada, o conteúdo é reenviado como mensagem nova, sem aviso."),
+    Opcao("ia_ao_encaminhar",
+          "Levar a descrição da IA como legenda ao encaminhar foto ou vídeo",
+          "Mensagens", False,
+          "Marcada, ao encaminhar uma foto ou um vídeo que não tem legenda e "
+          "que já foi descrito pela IA, a descrição vai de legenda, com a "
+          "palavra \"Descrição:\" na frente. Se a mídia já tem legenda, nada "
+          "muda. Voz, áudio e figurinha não levam legenda e ficam como "
+          "estão. Não vale para publicar como status. No Telegram, mesmo com "
+          "o rótulo de encaminhada marcado, a mídia com descrição sai como "
+          "mensagem nova, sem o \"Encaminhada de\"."),
     Opcao("tamanho_letra", "Tamanho da letra", "Interface", 100,
           "O tamanho das letras da janela principal: listas, caixa de "
           "digitar e botões. Vale na hora.",

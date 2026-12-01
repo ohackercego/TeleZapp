@@ -686,11 +686,22 @@ def test_externos_migram_para_a_frente_das_listas_e_so_uma_vez():
 def test_lista_de_audio_mostra_os_bots_e_a_de_pdf_nao():
     from telezapp.nucleo.ia import externos
     assert [c for c, _ in externos.da_tarefa("audio")] == [
-        externos.TELEGRAM, externos.WHATSAPP]
+        externos.TELEGRAM, externos.WHATSAPP, externos.META]
+    assert externos.META in [c for c, _ in externos.da_tarefa("video")]
+    assert externos.META not in [c for c, _ in externos.da_tarefa("traducao")]
     assert [c for c, _ in externos.da_tarefa("texto")] == []
     assert [c for c, _ in externos.da_tarefa("traducao")] == [
         externos.TRADUCAO]
     assert externos.da_tarefa("pdf") == []
+
+
+def test_meta_ai_e_um_provedor_das_listas_de_midia_e_migra_da_opcao_antiga():
+    from telezapp.nucleo.ia import externos
+    assert externos.e_externo(externos.META)
+    assert "Meta AI" in externos.NOMES[externos.META]
+    novo = externos.migrar({}, lambda c: c == externos.META)
+    assert novo["audio"] == [externos.META]
+    assert "traducao" not in novo and "pdf" not in novo
 
 
 def test_bot_tradutor_migra_para_a_lista_de_traducao_e_so_ele():

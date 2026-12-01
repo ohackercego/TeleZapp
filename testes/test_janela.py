@@ -1291,6 +1291,9 @@ def test_copiar_texto_da_caixa_fala_e_vai_para_a_area_de_transferencia(
         def SetData(self, d):
             copiados.append(d)
 
+        def Flush(self):
+            return True
+
         def Close(self):
             pass
     monkeypatch.setattr(jm.wx, "TheClipboard", Area(), raising=False)
