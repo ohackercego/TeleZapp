@@ -13,6 +13,7 @@
 
 O registro nunca grava texto de mensagens, telefones completos ou codigos.
 """
+import base64
 import contextlib
 import ctypes
 import dataclasses
@@ -274,6 +275,7 @@ def go_sem_preempcao_assincrona(ambiente=None):
 
 
 _TRAVA_IMPORTACAO = threading.RLock()
+_TRAVA_AGENDADAS = threading.Lock()
 
 
 def eventos_do_neonize():
@@ -1345,6 +1347,19 @@ def conteudo_de(interna):
     texto = texto_estruturado(interna, presentes)
     if texto:
         return m.TEXTO, texto, 0, "", 0
+    if "conditionalRevealMessage" in presentes:
+        # mensagem agendada: o conteudo vem cifrado e so abre com a chave de
+        # revelacao, que o WhatsApp entrega na hora marcada. Ninguem sabe
+        # ainda decifrar; o registro guarda o que chegou para estudarmos.
+        x = interna.conditionalRevealMessage
+        log.info("mensagem agendada cifrada: revealKeyID=%s payload=%d "
+                 "bytes iv=%d bytes tipo=%s",
+                 x.revealKeyID, len(x.encPayload), len(x.encIV),
+                 x.ConditionalRevealMessageType.Name(
+                     x.conditionalRevealMessageType))
+        return m.OUTRO, ("mensagem agendada do WhatsApp: o conteúdo ainda "
+                         "está cifrado e o TeleZapp não consegue abri-lo. "
+                         "Veja no celular"), 0, "", 0
     # nao reconhecido: o nome do campo fica na mensagem e no registro, para
     # tratarmos cada caso
     desconhecidos = sorted(presentes - SO_CONTROLE)
@@ -1927,6 +1942,8 @@ class ProvedorWhatsApp(Provedor):
                                  ("ChatClearEv", self._ao_limpar_conversa),
                                  ("AppStateMutationEv",
                                   self._ao_mutacao_de_estado),
+                                 ("ScheduledMessageRevealEv",
+                                  self._ao_agendada_revelada),
                                  ("ChatMarkAsReadEv", self._ao_marcar_lida)):
                 classe = getattr(nev, nome, None)
                 if classe is not None:
@@ -5577,6 +5594,123 @@ class ProvedorWhatsApp(Provedor):
         self.banco.salvar_conversas([conv])
         self._publicar_conversas()
 
+    # ------------------------------------------------- mensagens agendadas
+    # O WhatsApp manda o pacote cifrado na hora do AGENDAMENTO e a chave so
+    # na hora marcada (aviso ScheduledMessageRevealEv). Ate la o pacote fica
+    # num arquivo da conta, sem aparecer na lista nem avisar; com a chave, a
+    # mensagem real entra como se tivesse chegado agora.
+    PRAZO_AGENDADAS = 120 * 86400
+    MAX_AGENDADAS = 300
+
+    def _arquivo_agendadas(self):
+        return os.path.join(self.pasta_sessoes, "%s-agendadas.json"
+                            % self.conta.id)
+
+    def _agendadas_lidas(self):
+        try:
+            with open(self._arquivo_agendadas(), encoding="utf-8") as f:
+                dados = json.load(f)
+            return dados if isinstance(dados, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _agendadas_gravar(self, dados):
+        try:
+            with open(self._arquivo_agendadas(), "w", encoding="utf-8") as f:
+                json.dump(dados, f)
+        except OSError:
+            log.warning("não guardei as mensagens agendadas")
+
+    def _guardar_agendada(self, evento):
+        """True se o evento e o pacote cifrado de uma mensagem agendada (e
+        entao ele fica guardado, invisivel, ate a chave chegar)."""
+        try:
+            interna = desembrulhar(evento.Message)
+            if not interna.HasField("conditionalRevealMessage"):
+                return False
+            if getattr(eventos_do_neonize(), "ScheduledMessageRevealEv",
+                       None) is None:
+                # neonize antigo: sem o aviso da chave nao ha como abrir,
+                # entao o aviso de mensagem agendada aparece como antes
+                return False
+            chave_id = interna.conditionalRevealMessage.revealKeyID
+            if not chave_id:
+                return False
+            agora = time.time()
+            with _TRAVA_AGENDADAS:
+                dados = self._agendadas_lidas()
+                dados[chave_id] = {
+                    "em": agora,
+                    "evento": base64.b64encode(
+                        evento.SerializePartialToString()).decode("ascii")}
+                for velha in [k for k, v in dados.items()
+                              if agora - float(v.get("em") or 0) >
+                              self.PRAZO_AGENDADAS]:
+                    dados.pop(velha, None)
+                while len(dados) > self.MAX_AGENDADAS:
+                    dados.pop(min(dados, key=lambda k: dados[k].get("em", 0)))
+                self._agendadas_gravar(dados)
+            log.info("mensagem agendada guardada até a hora marcada: "
+                     "id=%s chave=%s", evento.Info.ID, chave_id)
+            return True
+        except Exception:
+            log.warning("não guardei a mensagem agendada", exc_info=True)
+            return False
+
+    def _descartar_agendada(self, id_msg):
+        """Outro aparelho apagou uma agendada: some o pacote guardado."""
+        try:
+            nev = eventos_do_neonize()
+            with _TRAVA_AGENDADAS:
+                dados = self._agendadas_lidas()
+                for chave, g in list(dados.items()):
+                    ev = nev.MessageEv()
+                    ev.MergeFromString(base64.b64decode(g["evento"]))
+                    if ev.Info.ID == id_msg:
+                        dados.pop(chave, None)
+                        self._agendadas_gravar(dados)
+                        log.info("agendada apagada em outro aparelho: id=%s",
+                                 id_msg)
+                        return True
+        except Exception:
+            log.warning("não descartei a agendada", exc_info=True)
+        return False
+
+    def _ao_agendada_revelada(self, cliente, evento):
+        """Chegou a hora marcada: a chave abre o pacote guardado e a
+        mensagem entra como nova."""
+        try:
+            with _TRAVA_AGENDADAS:
+                dados = self._agendadas_lidas()
+                guardada = dados.pop(evento.RevealKeyID, None)
+                if guardada is not None:
+                    self._agendadas_gravar(dados)
+            if guardada is None:
+                log.info("chave de mensagem agendada sem pacote guardado: "
+                         "chave=%s", evento.RevealKeyID)
+                return
+            nev = eventos_do_neonize()
+            from neonize.proto.waE2E import WAWebProtobufsE2E_pb2 as E
+            original = nev.MessageEv()
+            original.MergeFromString(base64.b64decode(guardada["evento"]))
+            x = desembrulhar(original.Message).conditionalRevealMessage
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            aberto = AESGCM(base64.b64decode(evento.RevealKey)).decrypt(
+                bytes(x.encIV), bytes(x.encPayload), None)
+            conteudo = E.Message.FromString(aberto)
+            novo = nev.MessageEv()
+            novo.CopyFrom(original)
+            novo.Message.CopyFrom(conteudo)
+            novo.Info.Timestamp = int(time.time() * 1000)                 if original.Info.Timestamp > 1e11 else int(time.time())
+            log.info("mensagem agendada aberta: id=%s chave=%s campos=%s",
+                     original.Info.ID, evento.RevealKeyID,
+                     ", ".join(sorted(set(campos(desembrulhar(
+                         novo.Message))))) or "(nenhum)")
+            self._ao_receber(cliente, novo)
+        except Exception:
+            log.warning("não abri a mensagem agendada (chave=%s)",
+                        getattr(evento, "RevealKeyID", "?"), exc_info=True)
+
     # ----------------------------------------------------------- mensagens
     def _registrar_localizacao_ao_vivo(self, evento, repetida):
         """Para saber como o WhatsApp entrega o movimento de uma localizacao
@@ -5617,6 +5751,8 @@ class ProvedorWhatsApp(Provedor):
     def _ao_receber(self, cliente, evento):
         try:
             info = evento.Info
+            if self._guardar_agendada(evento):
+                return
             with self._trava:
                 repetida = info.ID in self._vistas
             if info.MessageSource.IsFromMe:
@@ -5861,6 +5997,12 @@ class ProvedorWhatsApp(Provedor):
             if not p.HasField("type") or not p.key.ID:
                 return False
             alvo = p.key.ID
+            log.info("mensagem de protocolo: tipo=%s alvo=%s dono=%s",
+                     p.type, alvo, "eu" if origem.IsFromMe else "outro")
+            if p.type == p.MESSAGE_UNSCHEDULE:
+                if not self._descartar_agendada(alvo):
+                    self._descartar_minha(alvo)
+                return True
             if p.type == p.REVOKE:
                 def apagar(x):
                     if m.MANTER["do_celular" if x.minha else "apagadas"]:
@@ -6145,8 +6287,159 @@ class ProvedorWhatsApp(Provedor):
     PODE_AGENDAR = True
     AGENDA_LOCAL = True
 
+    # Agendamento nativo do WhatsApp: o servidor guarda a mensagem (cifrada
+    # com uma chave so dele e do destino) e a entrega na hora marcada, mesmo
+    # com o TeleZapp fechado. Vale de 10 minutos a 14 dias, so para texto;
+    # o resto continua sendo agendado aqui, no banco.
+    MIN_NATIVA = 10 * 60
+    MAX_NATIVA = 14 * 86400 - 600
+
+    def _arquivo_minhas(self):
+        return os.path.join(self.pasta_sessoes, "%s-agendadas-minhas.json"
+                            % self.conta.id)
+
+    def _minhas_lidas(self):
+        try:
+            with open(self._arquivo_minhas(), encoding="utf-8") as f:
+                dados = json.load(f)
+            return dados if isinstance(dados, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _minhas_gravar(self, dados):
+        try:
+            with open(self._arquivo_minhas(), "w", encoding="utf-8") as f:
+                json.dump(dados, f)
+        except OSError:
+            log.warning("não guardei a lista das agendadas no WhatsApp")
+
+    def agenda_nativa(self, quando):
+        """True se `quando` pode ser agendado no servidor do WhatsApp."""
+        try:
+            if self.cliente is None or not self._conectada or not hasattr(
+                    self.cliente, "send_scheduled_message"):
+                return False
+            alvo = int(quando.timestamp()) // 60 * 60
+            espera = alvo - int(time.time()) // 60 * 60
+            return self.MIN_NATIVA <= espera <= self.MAX_NATIVA
+        except Exception:
+            return False
+
+    def agendamento_local(self, quando, com_arquivo=False):
+        """True se esta agendada depende do TeleZapp aberto na hora."""
+        return not self.agenda_nativa(quando)
+
+    def _nativa_para(self, conversa_id, quando):
+        """Vale o agendamento do servidor para esta conversa e este horario
+        (canal e status nao recebem agendada)."""
+        return (self.agenda_nativa(quando)
+                and not conversa_id.endswith("@newsletter")
+                and not conversa_id.startswith(PREFIXO_STATUS))
+
+    def _enviar_agendada(self, conversa_id, interna, quando, ficha):
+        """Cifra a mensagem `interna` e a entrega agendada ao servidor;
+        guarda a `ficha` (o que a lista e a hora marcada precisam)."""
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
+            ConditionalRevealMessage, Message)
+        chave = os.urandom(32)
+        vetor = os.urandom(12)
+        chave_id = uuid.uuid4().hex.upper()
+        corpo = interna.SerializePartialToString()
+        pacote = AESGCM(chave).encrypt(vetor, corpo, None)
+        externa = Message(conditionalRevealMessage=ConditionalRevealMessage(
+            encPayload=pacote, encIV=vetor,
+            conditionalRevealMessageType=ConditionalRevealMessage
+            .SCHEDULED_MESSAGE, revealKeyID=chave_id))
+        alvo = int(quando.timestamp()) // 60 * 60
+        resp = self.cliente.send_scheduled_message(
+            self._jid(conversa_id), externa, chave_id, chave, alvo)
+        ficha = dict(ficha, conversa=conversa_id, quando=alvo,
+                     interna=base64.b64encode(corpo).decode("ascii"))
+        with _TRAVA_AGENDADAS:
+            dados = self._minhas_lidas()
+            dados[resp.ID] = ficha
+            self._minhas_gravar(dados)
+        log.info("mensagem agendada no WhatsApp: id=%s chave=%s para %s",
+                 resp.ID, chave_id, quando)
+        return resp
+
+    def _agendar_nativa(self, conversa_id, texto, quando, resposta_a,
+                        mencoes):
+        interna = self._mensagem_de_texto(conversa_id, texto, resposta_a,
+                                          mencoes=mencoes)
+        self._enviar_agendada(
+            conversa_id, interna, quando,
+            {"texto": texto, "resposta_a": resposta_a or "",
+             "mencoes": mencoes or None})
+
+    def _agendar_arquivo_nativa(self, conversa_id, anexo, legenda, quando,
+                                resposta_a, mencoes):
+        """O arquivo sobe agora, como num envio comum; a mensagem de midia
+        pronta e que fica agendada no servidor."""
+        import shutil
+        from telezapp.nucleo import agendamento as ag
+        anexo = self._anexo_que_o_whatsapp_toca(anexo)
+        legenda_final, ctx = self._contexto_da_midia(
+            conversa_id, legenda, resposta_a, mencoes)
+        if anexo.tamanho >= LIMITE_ENVIO_POR_ARQUIVO and \
+                self._tem_transferencias():
+            msg = self._enviar_por_arquivo(conversa_id, anexo, legenda_final)
+        else:
+            msg = self._mensagem_de_midia(anexo, legenda_final)
+        interna = com_expiracao(self._com_contexto(msg, ctx),
+                                self._prazo_da_conversa(conversa_id))
+        # copia para mostrar a midia na conversa quando a hora chegar
+        copia = os.path.join(config.pasta("agendadas"), "%s-%s" % (
+            uuid.uuid4().hex[:12], os.path.basename(anexo.caminho)))
+        shutil.copyfile(anexo.caminho, copia)
+        ficha = {"texto": ag.com_midia(m.NOMES_TIPOS.get(anexo.tipo, "mídia"),
+                                       legenda, anexo.nome),
+                 "legenda": legenda or "", "resposta_a": resposta_a or "",
+                 "mencoes": mencoes or None,
+                 "anexo": {"tipo": anexo.tipo, "nome": anexo.nome,
+                           "tamanho": anexo.tamanho,
+                           "segundos": anexo.segundos, "copia": copia}}
+        try:
+            self._enviar_agendada(conversa_id, interna, quando, ficha)
+        except Exception:
+            self._apagar_copia_nativa(ficha)
+            raise
+
+    @staticmethod
+    def _apagar_copia_nativa(ficha):
+        copia = (ficha.get("anexo") or {}).get("copia")
+        if copia:
+            try:
+                os.remove(copia)
+            except OSError:
+                pass
+
+    def _descartar_minha(self, id_msg):
+        """Outro aparelho apagou uma agendada que o TeleZapp tinha feito."""
+        with _TRAVA_AGENDADAS:
+            dados = self._minhas_lidas()
+            ficha = dados.pop(id_msg, None)
+            if ficha is not None:
+                self._minhas_gravar(dados)
+        if ficha is None:
+            return False
+        self._apagar_copia_nativa(ficha)
+        log.info("agendada do TeleZapp apagada em outro aparelho: id=%s",
+                 id_msg)
+        return True
+
     def agendar_texto(self, conversa_id, texto, quando, resposta_a="",
                       mencoes=None):
+        if self._nativa_para(conversa_id, quando):
+            try:
+                self._agendar_nativa(conversa_id, texto, quando, resposta_a,
+                                     mencoes)
+                return True, ""
+            except Exception as e:
+                log.warning("agendar no WhatsApp falhou: %r", e)
+                return False, ("o WhatsApp não aceitou o agendamento (%s)"
+                               % type(e).__name__)
         self.banco.guardar_agendada(
             self.conta.id, conversa_id, texto, quando.timestamp(),
             resposta_a or "", json.dumps(mencoes) if mencoes else "")
@@ -6160,6 +6453,19 @@ class ProvedorWhatsApp(Provedor):
         no banco; na hora, sai pelo caminho de um arquivo comum."""
         import dataclasses
         import shutil
+        if self._nativa_para(conversa_id, quando):
+            try:
+                self._agendar_arquivo_nativa(conversa_id, anexo, legenda,
+                                             quando, resposta_a, mencoes)
+                return True, ""
+            except OSError as e:
+                log.warning("agendar arquivo no WhatsApp: %r", e)
+                return False, "não consegui ler o arquivo"
+            except Exception as e:
+                log.warning("agendar arquivo no WhatsApp falhou: %r", e,
+                            exc_info=True)
+                return False, ("o WhatsApp não aceitou o agendamento (%s)"
+                               % type(e).__name__)
         try:
             pasta = config.pasta("agendadas")
             destino = os.path.join(pasta, "%s-%s" % (
@@ -6201,6 +6507,13 @@ class ProvedorWhatsApp(Provedor):
         from datetime import datetime
         from telezapp.nucleo import agendamento as ag
         itens = []
+        agora = time.time()
+        for id_, x in self._minhas_lidas().items():
+            if x.get("conversa") == conversa_id and \
+                    float(x.get("quando") or 0) > agora - 60:
+                itens.append({"id": "n:" + id_, "texto": x.get("texto", ""),
+                              "atrasada": False,
+                              "quando": datetime.fromtimestamp(x["quando"])})
         for x in self.banco.agendadas(self.conta.id, conversa_id):
             texto = x["texto"]
             anexo = self._anexo_da_agendada(x)
@@ -6210,22 +6523,121 @@ class ProvedorWhatsApp(Provedor):
             itens.append({"id": x["id"], "texto": texto,
                           "atrasada": x["atrasada"],
                           "quando": datetime.fromtimestamp(x["quando"])})
+        itens.sort(key=lambda i: i["quando"])
         return itens
 
+    def _desagendar_nativa(self, conversa_id, id_, apagar_copia=True):
+        """Pede ao WhatsApp para desfazer uma agendada. (True, "") ou
+        (False, motivo)."""
+        from neonize.proto.waCommon.WACommon_pb2 import MessageKey
+        from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import (
+            Message, ProtocolMessage)
+        if self.cliente is None or not self._conectada:
+            return False, "sem conexão com o WhatsApp"
+        try:
+            self.cliente.send_message(self._jid(conversa_id), Message(
+                protocolMessage=ProtocolMessage(
+                    key=MessageKey(remoteJID=conversa_id, fromMe=True,
+                                   ID=id_),
+                    type=ProtocolMessage.MESSAGE_UNSCHEDULE)))
+        except Exception as e:
+            log.warning("cancelar agendada no WhatsApp falhou: %r", e)
+            return False, "o WhatsApp não aceitou o cancelamento"
+        with _TRAVA_AGENDADAS:
+            dados = self._minhas_lidas()
+            ficha = dados.pop(id_, None)
+            if ficha is not None:
+                self._minhas_gravar(dados)
+        if ficha is not None and apagar_copia:
+            self._apagar_copia_nativa(ficha)
+        log.info("agendada do WhatsApp cancelada: id=%s", id_)
+        return True, ""
+
     def cancelar_agendadas(self, conversa_id, ids):
-        self._apagar_copias(ids)
-        self.banco.tirar_agendadas(ids, self.conta.id)
+        locais = [i for i in ids if not str(i).startswith("n:")]
+        for i in ids:
+            if str(i).startswith("n:"):
+                ok, motivo = self._desagendar_nativa(conversa_id, i[2:])
+                if not ok:
+                    return False, motivo
+        if locais:
+            self._apagar_copias(locais)
+            self.banco.tirar_agendadas(locais, self.conta.id)
         return True, ""
 
     def mudar_horario_agendada(self, conversa_id, id_, quando):
+        if str(id_).startswith("n:"):
+            antiga = self._minhas_lidas().get(id_[2:])
+            if antiga is None:
+                return False, "essa mensagem já foi entregue"
+            if not self.agenda_nativa(quando):
+                return False, ("o horário precisa ficar de 10 minutos a "
+                               "14 dias à frente")
+            if antiga.get("anexo") and antiga.get("interna"):
+                from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import Message
+                interna = Message()
+                interna.MergeFromString(base64.b64decode(antiga["interna"]))
+                ficha = {k: antiga[k] for k in (
+                    "texto", "legenda", "resposta_a", "mencoes", "anexo")
+                    if k in antiga}
+                try:
+                    self._enviar_agendada(conversa_id, interna, quando, ficha)
+                except Exception as e:
+                    log.warning("reagendar no WhatsApp falhou: %r", e)
+                    return False, ("o WhatsApp não aceitou o agendamento "
+                                   "(%s)" % type(e).__name__)
+                return self._desagendar_nativa(conversa_id, id_[2:],
+                                               apagar_copia=False)
+            ok, motivo = self.agendar_texto(
+                conversa_id, antiga.get("texto", ""), quando,
+                antiga.get("resposta_a", ""), antiga.get("mencoes"))
+            if not ok:
+                return False, motivo
+            return self._desagendar_nativa(conversa_id, id_[2:])
         self.banco.mudar_agendada(id_, quando.timestamp(), self.conta.id)
         return True, ""
+
+    def _fechar_nativas(self, agora):
+        """As agendadas no WhatsApp cuja hora chegou: o servidor ja entregou;
+        aqui entram na conversa como enviadas (se ainda nao entraram)."""
+        with _TRAVA_AGENDADAS:
+            dados = self._minhas_lidas()
+            prontas = [(k, v) for k, v in dados.items()
+                       if float(v.get("quando") or 0) <= agora]
+            if not prontas:
+                return
+            for k, _ in prontas:
+                dados.pop(k, None)
+            self._minhas_gravar(dados)
+        for id_, x in prontas:
+            try:
+                resp = types.SimpleNamespace(
+                    ID=id_, Timestamp=int(x["quando"] * 1000))
+                a = x.get("anexo")
+                if a:
+                    copia = a.get("copia") or ""
+                    self._registrar_enviada(
+                        resp, x["conversa"], x.get("legenda", ""),
+                        x.get("resposta_a", ""), tipo=a.get("tipo"),
+                        segundos=a.get("segundos", 0),
+                        nome_arquivo=a.get("nome", ""),
+                        tamanho=a.get("tamanho", 0),
+                        arquivo=(copia, True) if copia and
+                        os.path.isfile(copia) else None)
+                    continue
+                self._registrar_enviada(
+                    resp, x["conversa"], x.get("texto", ""),
+                    x.get("resposta_a", ""))
+            except Exception:
+                log.warning("não registrei a agendada entregue",
+                            exc_info=True)
 
     def vencidas_da_agenda(self, agora, tolerancia):
         """(prontas, atrasadas) das que chegaram na hora. As que passaram da
         hora por mais que `tolerancia` segundos (o programa estava fechado ou
         sem conexao) ficam marcadas como atrasadas: a pessoa decide."""
         prontas, atrasadas = [], []
+        self._fechar_nativas(agora)
         for x in self.banco.agendadas_vencidas(self.conta.id, agora):
             (prontas if agora - x["quando"] <= tolerancia
              else atrasadas).append(x)

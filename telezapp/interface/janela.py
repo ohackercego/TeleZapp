@@ -14,7 +14,7 @@ import sys
 import threading
 import types
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 import traceback
 from types import SimpleNamespace
 import webbrowser
@@ -8419,6 +8419,7 @@ class Janela(wx.Frame):
         conv = self.indice.get((conta_id, conversa_id))
         nome = conv.nome if conv else "esta conversa"
         local = bool(getattr(prov, "AGENDA_LOCAL", False))
+        nativa = local and self._agenda_nativa_possivel(prov)
         anexos = list(self.anexos)
         resumo = ""
         if anexos:
@@ -8431,7 +8432,7 @@ class Janela(wx.Frame):
         # com o texto ja na caixa (a legenda, no caso de midia) a janela so
         # o mostra; sem texto, ele se digita ali mesmo
         dlg = DialogoAgendar(self, nome, da_caixa, editar_texto=not da_caixa,
-                             local=local, resumo=resumo,
+                             local=local, resumo=resumo, nativa=nativa,
                              falar=lambda t: self.fala.falar(
                                  t, interromper=True))
         try:
@@ -8467,8 +8468,11 @@ class Janela(wx.Frame):
             except Exception:
                 log.exception("agendar a mensagem")
                 ok, motivo = False, "algo deu errado"
+            fora = local and bool(getattr(prov, "agendamento_local", None)
+                                  is None or prov.agendamento_local(
+                                      quando, bool(feitos)))
             wx.CallAfter(self._agendou, ok, motivo, quando, texto,
-                         (conta_id, conversa_id), local, anexos[:feitos],
+                         (conta_id, conversa_id), fora, anexos[:feitos],
                          usou_texto)
         threading.Thread(target=trabalho, daemon=True,
                          name="agendar-mensagem").start()
@@ -8654,6 +8658,12 @@ class Janela(wx.Frame):
             self.fala.falar("Ficaram na lista de Mensagens agendadas.",
                             interromper=True)
 
+    @staticmethod
+    def _agenda_nativa_possivel(prov):
+        """True se o provedor agenda no servidor para um horario comum."""
+        f = getattr(prov, "agenda_nativa", None)
+        return bool(f and f(datetime.now() + timedelta(minutes=20)))
+
     def _ver_agendadas(self):
         """Lista as agendadas da conversa aberta: mudar o horário e cancelar."""
         destino = self._destino_do_envio()
@@ -8673,7 +8683,8 @@ class Janela(wx.Frame):
                 conversa_id, x["id"], quando),
             lambda x: prov.cancelar_agendadas(conversa_id, [x["id"]]),
             falar=lambda t: self.fala.falar(t, interromper=True),
-            local=bool(getattr(prov, "AGENDA_LOCAL", False)))
+            local=bool(getattr(prov, "AGENDA_LOCAL", False)),
+            nativa=self._agenda_nativa_possivel(prov))
         try:
             dlg.ShowModal()
         finally:
@@ -9425,6 +9436,7 @@ class Janela(wx.Frame):
         m.atualizar_extras(x, ia={
             "genero": genero, "texto": resultado.texto,
             "provedor": resultado.provedor, "modelo": resultado.modelo,
+            "falhas": list(getattr(resultado, "falhas", ()) or ()),
             "quando": time.time()})
         self.banco.salvar_mensagens([x])
         for i, y in enumerate(self.cache.get((x.conta_id, x.conversa_id),
@@ -9975,9 +9987,12 @@ class Janela(wx.Frame):
                             "inteligência artificial.")
             return
         rotulo = m.rotulo_da_ia(x)
+        rodape = "\n\n(%s, %s)" % (ia.get("provedor", ""),
+                                   ia.get("modelo", ""))
+        if ia.get("falhas"):
+            rodape += "\nAntes falharam: " + "; ".join(ia["falhas"]) + "."
         dialogos.mostrar_depuracao(
-            self, rotulo.capitalize(), ia["texto"] + "\n\n(%s, %s)" % (
-                ia.get("provedor", ""), ia.get("modelo", "")),
+            self, rotulo.capitalize(), ia["texto"] + rodape,
             self._copiar_texto, self._salvar_texto_ia, rotulo.capitalize())
 
     def _salvar_texto_ia(self, texto):

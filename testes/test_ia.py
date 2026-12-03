@@ -343,6 +343,7 @@ def test_provedores_na_ordem_escolhida_passam_ao_proximo_se_um_falha(tmp_path):
         "audio", str(arq), ["openai", "groq", "gemini"], chaves.get, {},
         "medio", enviar)
     assert r.texto == "fala" and r.provedor == "Groq"
+    assert r.falhas == ("OpenAI: limite",)   # o que falhou antes aparece
     assert chamados == ["api.openai.com", "api.groq.com"]
     # provedor sem chave ou que nao faz a tarefa e pulado
     chamados.clear()
