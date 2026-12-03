@@ -145,6 +145,9 @@ def descrever_ambiente(log):
                  config.pasta_dados(), _argumentos_para_o_log(sys.argv[1:]),
                  "%.0f min" % (ligado / 60) if ligado is not None
                  else "? min")
+        from telezapp.nucleo import modulos
+        log.info("módulos instalados: %s", ", ".join(modulos.instalados())
+                 or "nenhum")
     except Exception:
         log.exception("não consegui descrever o ambiente")
 
@@ -409,6 +412,16 @@ def main():
         for aviso in migracao.AVISOS:
             wx.MessageBox(aviso, "TeleZapp", wx.OK | wx.ICON_WARNING)
         banco = Bancos(cfg)
+        try:
+            from telezapp.nucleo import contas as _contas
+            from telezapp.nucleo import instalacao as _ins
+            from telezapp.nucleo import pacote_de_modulos as _pm
+            _pasta = _ins.pasta_do_programa()
+            if _pasta:
+                _pm.apagar_dados_pendentes(_pasta, cfg, banco,
+                                           _contas.remover_dados)
+        except Exception:
+            log.exception("dados dos módulos removidos: não consegui apagar")
         etapa(log, "bancos por conta prontos")
         barramento = Barramento(wx.CallAfter)
         janela = Janela(cfg, banco, barramento)

@@ -21,8 +21,10 @@ def grade_de_quadros(caminho, perfil="medio"):
         import cv2
         import numpy as np
     except ImportError:
-        raise ErroIA("arquivo", "Este computador não tem o leitor de vídeo "
-                                "necessário para descrever o vídeo.")
+        from telezapp.nucleo import modulos
+        raise ErroIA("arquivo", modulos.aviso_de_ausente("imagem_video")
+                     or "Este computador não tem o leitor de vídeo "
+                        "necessário para descrever o vídeo.")
     quantos, colunas, largura = GRADES.get(perfil, GRADES["medio"])
     cap = cv2.VideoCapture(caminho)
     try:

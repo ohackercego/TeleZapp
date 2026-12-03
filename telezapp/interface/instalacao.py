@@ -13,6 +13,46 @@ from telezapp import NOME, VERSAO, config
 from telezapp.interface.progresso import JanelaDeProgresso
 from telezapp.nucleo import copia_oficial
 from telezapp.nucleo import instalacao as ins
+from telezapp.nucleo import modulos
+from telezapp.nucleo import pacote_de_modulos as pm
+
+
+def texto_de_remocao(saem):
+    """O aviso antes de tirar modulos de uma instalacao que ja existe."""
+    linhas = ["Estes módulos serão removidos desta instalação:", ""]
+    linhas += ["- " + modulos.modulo(c).nome for c in saem]
+    for c in saem:
+        aviso = modulos.aviso_de_remocao(c)
+        if aviso:
+            linhas += ["", "%s: %s" % (modulos.modulo(c).nome, aviso)]
+    linhas += ["", "As contas e os dados continuam guardados, e você pode "
+               "instalar os módulos de novo quando quiser. Continuar?"]
+    return "\n".join(linhas)
+
+
+def contas_dos_modulos(saem):
+    """As contas (id, nome) guardadas no computador que pertencem aos
+    servicos dos modulos que saem."""
+    try:
+        cfg = config.Config(os.path.join(ins.dados_do_computador(),
+                                         "config.json"))
+        return [(c.get("id"), c.get("nome") or c.get("telefone") or
+                 c.get("id")) for c in pm.contas_dos(cfg, saem)]
+    except Exception:
+        return []
+
+
+def texto_de_apagar_dados(saem, contas):
+    nomes = ", ".join(str(n) for _i, n in contas)
+    return ("Apagar também os dados dos módulos removidos?\n\n"
+            "Seriam apagadas %d conta(s): %s. Isso inclui a sessão (a conta "
+            "sai do aparelho conectado), as conversas, as mensagens, as "
+            "mídias guardadas e as configurações dessas contas.\n\n"
+            "NÃO dá para desfazer. Os dados compartilhados pelos dois "
+            "serviços não são apagados.\n\n"
+            "Sim apaga; Não mantém os dados, e as contas aparecem como "
+            "\"módulo não instalado\" até você instalar o módulo de novo." %
+            (len(contas), nomes))
 
 
 class DialogoInstalacao(wx.Dialog):
@@ -20,7 +60,11 @@ class DialogoInstalacao(wx.Dialog):
     criar a copia portatil. `levar_dados`: texto da caixa de dados (None se
     nao ha dados para levar)."""
 
-    def __init__(self, pai, instalar, pasta_inicial, levar_dados=None):
+    COMPLETA = "Instalação completa"
+    POR_MODULOS = "Escolher os módulos"
+
+    def __init__(self, pai, instalar, pasta_inicial, levar_dados=None,
+                 marcados=None):
         titulo = ("Instalar o %s" % NOME if instalar else
                   "Criar cópia portátil do %s" % NOME)
         super().__init__(pai, title=titulo, style=wx.DEFAULT_DIALOG_STYLE)
@@ -52,12 +96,15 @@ class DialogoInstalacao(wx.Dialog):
         linha.Add(procurar)
         lay.Add(linha, 0, wx.EXPAND | wx.LEFT | wx.RIGHT, 10)
         self.atalho_menu = self.atalho_area = self.dados = self.abrir = None
+        self.caixas_modulos = {}
+        self._montar_modulos(lay, marcados)
         if instalar:
             self.atalho_menu = wx.CheckBox(
                 self, label="Atalho no menu &Iniciar")
             self.atalho_menu.SetValue(True)
             self.atalho_area = wx.CheckBox(
                 self, label="Atalho na área de &trabalho")
+            self.atalho_area.SetValue(True)
             for c in (self.atalho_menu, self.atalho_area):
                 lay.Add(c, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
         if levar_dados:
@@ -78,6 +125,56 @@ class DialogoInstalacao(wx.Dialog):
         self.Bind(wx.EVT_BUTTON, self._ok, id=wx.ID_OK)
         self.CentreOnParent()
         self.pasta.SetFocus()
+
+    def _montar_modulos(self, lay, marcados):
+        """Uma caixa por modulo. As chamadas so podem ser marcadas com o
+        servico marcado."""
+        self._lay = lay
+        marcados = set(modulos.codigos() if marcados is None else marcados)
+        completa = marcados >= set(modulos.codigos())
+        lay.Add(wx.StaticText(self, label="Tipo de instalação"), 0,
+                wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.tipo = wx.Choice(self, choices=[self.COMPLETA, self.POR_MODULOS],
+                              name="Tipo de instalação")
+        self.tipo.SetSelection(0 if completa else 1)
+        self.Bind(wx.EVT_CHOICE, self._mostrar_modulos, self.tipo)
+        lay.Add(self.tipo, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self.rotulo_modulos = wx.StaticText(self, label="Módulos a instalar")
+        lay.Add(self.rotulo_modulos, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        for m in modulos.MODULOS:
+            caixa = wx.CheckBox(self, label="%s: %s" % (m.nome, m.descricao),
+                                name=m.nome)
+            caixa.SetValue(m.codigo in marcados)
+            self.Bind(wx.EVT_CHECKBOX, self._acertar_modulos, caixa)
+            self.caixas_modulos[m.codigo] = caixa
+            lay.Add(caixa, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
+        self._acertar_modulos()
+        self._mostrar_modulos()
+
+    def _mostrar_modulos(self, evt=None):
+        """Na instalacao completa as caixas dos modulos nao aparecem."""
+        ver = self.tipo.GetSelection() == 1
+        self.rotulo_modulos.Show(ver)
+        for caixa in self.caixas_modulos.values():
+            caixa.Show(ver)
+        if self.GetSizer() is not None:
+            self.Layout()
+            self.Fit()
+
+    def _acertar_modulos(self, evt=None):
+        """Desmarca e desliga a caixa de quem depende de um modulo sem marca."""
+        for m in modulos.MODULOS:
+            caixa = self.caixas_modulos[m.codigo]
+            livre = all(self.caixas_modulos[d].GetValue() for d in m.depende)
+            if not livre:
+                caixa.SetValue(False)
+            caixa.Enable(livre)
+
+    def modulos_marcados(self):
+        if self.tipo.GetSelection() == 0:
+            return list(self.caixas_modulos)
+        return [c for c, caixa in self.caixas_modulos.items()
+                if caixa.GetValue()]
 
     def _procurar(self, evt):
         dlg = wx.DirDialog(self, "Escolha a pasta",
@@ -102,10 +199,36 @@ class DialogoInstalacao(wx.Dialog):
                 wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING, self)
             if r != wx.YES:
                 return
+        self.apagar_dados_de = []
+        if self.instalar and not self._confirmar_remocao():
+            return
         evt.Skip()
+
+    def _confirmar_remocao(self):
+        """Se esta instalacao ja existe e a pessoa desmarcou modulos, avisa o
+        que sai e pergunta se apaga tambem os dados. False = voltar."""
+        pasta = self.pasta.GetValue().strip()
+        antes = ins.modulos_da_instalacao(pasta)
+        saem = pm.removidos(antes, self.modulos_marcados()) if antes else []
+        if not saem:
+            return True
+        r = wx.MessageBox(texto_de_remocao(saem), self.GetTitle(),
+                          wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING, self)
+        if r != wx.YES:
+            return False
+        contas = contas_dos_modulos(saem)
+        if contas:
+            r = wx.MessageBox(
+                texto_de_apagar_dados(saem, contas), self.GetTitle(),
+                wx.YES_NO | wx.NO_DEFAULT | wx.ICON_WARNING, self)
+            if r == wx.YES:
+                self.apagar_dados_de = list(saem)
+        return True
 
     def resultado(self):
         return {
+            "modulos": self.modulos_marcados(),
+            "apagar_dados_de": list(getattr(self, "apagar_dados_de", [])),
             "pasta": self.pasta.GetValue().strip(),
             "atalho_menu": bool(self.atalho_menu and
                                 self.atalho_menu.GetValue()),
@@ -165,10 +288,12 @@ def fluxo_instalar(pai, fonte=None):
     instalar (o instalador de um arquivo so extrai o zip embutido)."""
     portatil = ins.dados_portateis() if fonte is None else None
     fonte = fonte or _fonte_padrao
+    padrao = ins.pasta_de_instalacao_padrao()
     dlg = DialogoInstalacao(
-        pai, True, ins.pasta_de_instalacao_padrao(),
+        pai, True, padrao,
         "Levar os dados desta cópia (contas, conversas e mídias) para o "
-        "computador" if portatil else None)
+        "computador" if portatil else None,
+        ins.modulos_da_instalacao(padrao))
     try:
         if dlg.ShowModal() != wx.ID_OK:
             return None
@@ -184,7 +309,8 @@ def fluxo_instalar(pai, fonte=None):
                 programa, r["pasta"], r["atalho_menu"], r["atalho_area"],
                 portatil if r["dados"] else None,
                 progresso=ins.faixa(progresso, 40, 100) if extrai
-                else progresso)
+                else progresso, modulos_marcados=r["modulos"],
+                apagar_dados_de=r["apagar_dados_de"])
     res, erro = com_espera(pai, "Instalando o %s" % NOME, trabalho)
     if erro:
         wx.MessageBox("Não consegui instalar: %s" % erro, NOME,
@@ -221,7 +347,7 @@ def fluxo_criar_portatil(pai, pasta_inicial, fonte=None):
             return ins.criar_portatil(
                 programa, r["pasta"], dados if r["dados"] else None,
                 progresso=ins.faixa(progresso, 40, 100) if extrai
-                else progresso)
+                else progresso, modulos_marcados=r["modulos"])
     alvo, erro = com_espera(pai, "Criando a cópia portátil", trabalho)
     if erro:
         wx.MessageBox("Não consegui criar a cópia: %s" % erro, NOME,

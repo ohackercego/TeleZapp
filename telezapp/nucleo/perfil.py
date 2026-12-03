@@ -69,6 +69,9 @@ def preparar_foto(caminho):
     """Bytes JPEG quadrados (recortados do centro, no tamanho comum dos
     servicos) da imagem em `caminho`. Levanta ValueError com o texto para a
     pessoa se o arquivo nao for uma imagem que da para ler."""
+    from telezapp.nucleo import modulos
+    if not modulos.instalado("imagem_video"):
+        raise ValueError(modulos.aviso_de_ausente("imagem_video"))
     import cv2
     import numpy as np
     try:

@@ -37,7 +37,9 @@ a = Analysis(
     [os.path.join(SPECPATH, "iniciar.py")],
     pathex=[RAIZ], binaries=binaries, datas=datas,
     hiddenimports=hiddenimports, hookspath=[], hooksconfig={},
-    runtime_hooks=[], excludes=[], noarchive=False, optimize=0)
+    runtime_hooks=[], excludes=[],
+    # arquivos soltos (nao um PYZ unico): o instalador separa por modulo
+    noarchive=True, optimize=0)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="TeleZapp",
           debug=False, bootloader_ignore_signals=False, strip=False,

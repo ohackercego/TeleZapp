@@ -108,8 +108,13 @@ def test_notas_da_release_trazem_aviso_novidades_e_hash():
     assert "<li>" not in notas
 
 
-def test_zip_da_release_tem_a_pasta_telezapp(tmp_path):
+def test_zip_da_release_tem_a_pasta_telezapp(tmp_path, monkeypatch):
     pub = _publicar()
+    import sys
+    sys.path.insert(0, os.path.join(RAIZ, "ferramentas"))
+    import modulos_do_pacote
+    monkeypatch.setattr(modulos_do_pacote, "gravar_manifesto",
+                        lambda pasta: None)
     pasta = tmp_path / "dist"
     (pasta / "_internal").mkdir(parents=True)
     (pasta / "TeleZapp.exe").write_bytes(b"MZ")

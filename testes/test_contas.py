@@ -131,6 +131,41 @@ def test_ativar_e_desativar_conta(tmp_path, monkeypatch):
     assert not contas.desativar("nao-existe")
 
 
+def test_conta_de_modulo_nao_instalado_fica_salva_e_nao_conecta(
+        tmp_path, monkeypatch):
+    from telezapp.nucleo import modulos
+    try:
+        cfg, b, contas, criados = montar(tmp_path, monkeypatch)
+        avisos, estados = [], []
+        b.ouvir(lambda e: avisos.append(e.texto) if isinstance(e, ev.Aviso)
+                else estados.append((e.conta_id, e.detalhe))
+                if isinstance(e, ev.EstadoConta) else None)
+        cfg.salvar_conta({"id": "whatsapp-1", "servico": "whatsapp",
+                          "nome": "Eu", "historico": "recentes"})
+        cfg.salvar_conta({"id": "telegram-1", "servico": "telegram",
+                          "nome": "T"})
+        modulos.definir_instalados(["telegram"])
+        contas.iniciar_salvas()
+        # so o Telegram liga; o WhatsApp continua na configuracao, intacto
+        assert [p.conta.id for p in criados] == ["telegram-1"]
+        assert [d["id"] for d in cfg.contas()] == ["whatsapp-1", "telegram-1"]
+        assert "ativa" not in cfg.contas()[0]
+        assert contas.servico("whatsapp-1") == "whatsapp"
+        assert ("whatsapp-1", "módulo não instalado") in estados
+        assert any("módulo WhatsApp" in t for t in avisos)
+        # nao liga nem por ativar, reconectar ou conta nova
+        assert not contas.ativar("whatsapp-1")
+        assert not contas.reconectar("whatsapp-1")
+        assert not contas.adicionar("whatsapp")
+        assert len(criados) == 1
+        # com o modulo de volta, a mesma conta liga
+        modulos.definir_instalados(None)
+        assert contas.reconectar("whatsapp-1")
+        assert criados[-1].conta.id == "whatsapp-1"
+    finally:
+        modulos.definir_instalados(None)
+
+
 def test_renomear_conta_sobrevive_a_nova_conexao(tmp_path, monkeypatch):
     cfg, b, contas, criados = montar(tmp_path, monkeypatch)
     contas.adicionar("telegram", "+5551999998888")

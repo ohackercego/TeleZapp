@@ -7698,12 +7698,13 @@ class ProvedorWhatsApp(Provedor):
         if pendentes:
             self._fila.put(lambda: self._enviar_leitura(conversa_id,
                                                         pendentes))
-            if self._alguma_apagada_pelo_autor(conversa_id, pendentes):
-                # o recibo de uma mensagem que o autor apagou nao tira a marca
-                # de nao lida do celular: a conversa lida vai tambem como
-                # aviso de estado, o que o WhatsApp Web faz ao abrir a conversa
-                self._fila.put(lambda: self._conversa_lida_no_estado(
-                    conversa_id))
+        if pendentes or antes:
+            # a conversa lida vai sempre tambem como aviso de estado, o que o
+            # WhatsApp Web faz ao abrir a conversa: o recibo sozinho nao tira
+            # a marca de nao lida do celular quando a mensagem foi apagada
+            # pelo autor ou a conta comercial fala por outro endereco (LID)
+            self._fila.put(lambda: self._conversa_lida_no_estado(
+                conversa_id))
 
     def _alguma_apagada_pelo_autor(self, conversa_id, pendentes):
         for mid, _ in pendentes:
@@ -7729,7 +7730,7 @@ class ProvedorWhatsApp(Provedor):
                     lastMessageTimestamp=ultima))),
             conversa_id, tambem_lid=True)
         log.info("conversa lida avisada ao celular pelo estado "
-                 "(mensagem apagada pelo autor): %s",
+                 "(%s): %s", conversa_id,
                  "aceito" if ok else "não aceito")
 
     def _enviar_leitura(self, conversa_id, pendentes):

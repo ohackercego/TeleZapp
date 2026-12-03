@@ -109,6 +109,8 @@ def montar_zip(pasta, destino):
     if not os.path.isfile(os.path.join(pasta, "TeleZapp.exe")):
         sys.exit("Não achei TeleZapp.exe em %s. Gere o executável antes." %
                  pasta)
+    import modulos_do_pacote
+    modulos_do_pacote.gravar_manifesto(pasta)
     with zipfile.ZipFile(destino, "w", zipfile.ZIP_DEFLATED,
                          compresslevel=9) as z:
         for atual, _, arquivos in os.walk(pasta):
