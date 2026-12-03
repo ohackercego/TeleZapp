@@ -647,6 +647,9 @@ class MenuItem:
     def IsEnabled(self):
         return True
 
+    def IsSeparator(self):
+        return False
+
     def IsCheckable(self):
         return False
 
@@ -680,6 +683,9 @@ class Menu:
 
     def GetMenuItems(self):
         return list(self.itens)
+
+    def GetMenuItemCount(self):
+        return len(self.itens)
 
     def FindItemById(self, id_):
         return next((i for i in self.itens if i.GetId() == id_), None)

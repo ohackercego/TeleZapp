@@ -5345,7 +5345,7 @@ def test_atualizar_mostra_a_barra_e_fecha_no_fim(j, monkeypatch):
         progresso(100, 100)
         return "arquivo.zip"
 
-    def extrair(arquivo, pasta, progresso=None):
+    def extrair(arquivo, pasta, progresso=None, programa=None):
         progresso(1, 2)
         progresso(2, 2)
         return "nova"
@@ -8948,6 +8948,59 @@ def test_conversa_com_a_meta_ai_so_no_menu_com_conta_do_whatsapp(j):
     j.cfg.remover_conta("w1")
     j._ajustar_menu_por_contas()
     assert "Conversa com a Meta AI" not in nomes()
+
+
+def _rotulos_do_menu_de_chamadas(j):
+    menu = j._menu_do_item["ligar"]
+    return [i.rotulo.replace("&", "") for i in menu.itens]
+
+
+@pytest.mark.parametrize("instalados,tem_link,tem_voz,tem_ligar", [
+    (["whatsapp", "telegram", "chamadas_whatsapp", "chamadas_telegram"],
+     True, True, True),
+    (["whatsapp", "telegram", "chamadas_telegram"], False, True, True),
+    (["whatsapp", "telegram", "chamadas_whatsapp"], True, False, True),
+    (["whatsapp", "telegram"], False, False, False),
+])
+def test_menu_de_chamadas_so_tem_o_dos_modulos_instalados(
+        j, instalados, tem_link, tem_voz, tem_ligar):
+    from telezapp.nucleo import modulos
+    todos = {c: j.itens[c] for c in j.ITENS_POR_MODULO}
+    for c, it in todos.items():            # volta tudo antes de esconder
+        menu = j._menu_do_item[c]
+        if menu.FindItemById(it.GetId()) is None:
+            menu.itens.append(it)
+    try:
+        modulos.definir_instalados(instalados)
+        j._esconder_itens_de_modulos(j._menu_do_item["ligar"])
+    finally:
+        modulos.definir_instalados(None)
+    presentes = {c for c, it in todos.items()
+                 if j._menu_do_item[c].FindItemById(it.GetId()) is not None}
+    assert ("chamada_link_entrar" in presentes) is tem_link
+    assert ("chat_de_voz" in presentes) is tem_voz
+    assert ("nova_chamada" in presentes) is tem_ligar
+    assert ("ver_chamadas" in presentes) is tem_ligar
+
+
+def test_meta_ai_volta_ao_menu_mesmo_sem_a_chamada_de_video(j):
+    from telezapp.nucleo import modulos
+    menu = j._menu_do_item["meta_ai"]
+    menu.Remove(j.itens["nova_chamada_video"])
+    if menu.FindItemById(j.itens["meta_ai"].GetId()) is not None:
+        menu.Remove(j.itens["meta_ai"])
+    j.cfg.salvar_conta({"id": "w1", "servico": "whatsapp"})
+    j._ajustar_menu_por_contas()
+    n = [i.rotulo.replace("&", "").split("\t")[0] for i in menu.itens]
+    assert n[n.index("Nova mensagem...") + 1] == "Conversa com a Meta AI"
+    # conta de um servico cujo modulo saiu nao conta
+    menu.Remove(j.itens["meta_ai"])
+    try:
+        modulos.definir_instalados(["telegram"])
+        j._ajustar_menu_por_contas()
+    finally:
+        modulos.definir_instalados(None)
+    assert menu.FindItemById(j.itens["meta_ai"].GetId()) is None
 
 
 def test_conversa_silenciada_e_aberta_nao_toca_som_de_mensagem_nova(

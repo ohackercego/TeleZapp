@@ -23,6 +23,8 @@ import sys
 import time
 
 from telezapp import NOME, VERSAO, config
+from telezapp.nucleo import modulos
+from telezapp.nucleo import pacote_de_modulos as pm
 
 log = logging.getLogger("telezapp.instalacao")
 
@@ -94,10 +96,13 @@ def faixa(progresso, inicio, fim):
     return mapeado
 
 
-def _copiar_programa(origem, destino, passo=None):
-    """Copia a pasta do programa, sem a pasta `dados` nem a marca de
-    instalado. `passo(feito, total)`: bytes ja copiados."""
-    ignorados = (PASTA_DADOS_PORTATIL, "instalado.txt")
+def _copiar_programa(origem, destino, passo=None, excluir=()):
+    """Copia a pasta do programa, sem a pasta `dados`, a marca de instalado,
+    a lista de modulos e os arquivos em `excluir` (caminhos relativos com
+    `/`, dos modulos que a pessoa nao quis). `passo(feito, total)`: bytes ja
+    copiados."""
+    ignorados = (PASTA_DADOS_PORTATIL, "instalado.txt",
+                 pm.LISTA, pm.APAGAR_DADOS)
     arquivos, total = [], 0
     for raiz, pastas, nomes in os.walk(origem):
         if _igual(raiz, origem):
@@ -107,6 +112,9 @@ def _copiar_programa(origem, destino, passo=None):
         alvo = destino if rel == "." else os.path.join(destino, rel)
         arquivos.append((alvo, None))
         for n in nomes:
+            if excluir and (n if rel == "." else
+                            rel.replace(os.sep, "/") + "/" + n) in excluir:
+                continue
             de = os.path.join(raiz, n)
             tam = os.path.getsize(de)
             arquivos.append((os.path.join(alvo, n), de))
@@ -317,14 +325,46 @@ def extrair_pacote(arquivo_zip, progresso=None):
             pass
 
 
+def modulos_da_instalacao(pasta):
+    """Os modulos instalados em `pasta`, se ali ja ha uma instalacao do
+    TeleZapp; None se nao ha (instalacao nova)."""
+    if not os.path.isfile(os.path.join(pasta, "instalado.txt")):
+        return None
+    return pm.instalados_em(pasta)
+
+
+def _escolha_de_modulos(programa, modulos_marcados):
+    """(excluir, lista a gravar ou None) para a escolha da pessoa. Sem
+    manifesto no pacote (copia antiga ou pelo codigo), tudo vai."""
+    manifesto = pm.ler_manifesto(programa)
+    if modulos_marcados is None or not manifesto:
+        return set(), None
+    marcados = pm.normalizar(modulos_marcados)
+    excluir = pm.arquivos_a_pular(manifesto, marcados)
+    todos = [c for c in modulos.codigos() if c in manifesto]
+    return excluir, (None if set(marcados) >= set(todos) else marcados)
+
+
+def _gravar_escolha(pasta, lista):
+    """Grava a lista de modulos so se a pessoa tirou algum (com tudo, a
+    lista ficaria velha quando uma versao nova trouxesse um modulo)."""
+    if lista is not None:
+        pm.gravar_lista(pasta, lista)
+
+
 # ----------------------------------------------------------------- instalar
 def instalar(programa, destino=None, atalho_menu=True, atalho_area=False,
              levar_dados_de=None, fazer_atalho=_atalho,
-             registrar=_registrar, progresso=None):
+             registrar=_registrar, progresso=None, modulos_marcados=None,
+             apagar_dados_de=()):
     """Instala a copia que esta em `programa` em `destino` (padrao:
     %LOCALAPPDATA%\\Programs\\TeleZapp). `levar_dados_de`: pasta de dados
     portatil cujo conteudo vai para %APPDATA%\\TeleZapp (o que ja havia la
-    fica em `antes-da-instalacao`). Devolve o caminho do executavel novo."""
+    fica em `antes-da-instalacao`). `modulos_marcados`: os modulos que a
+    pessoa quer (None = todos); os que estavam instalados e nao foram
+    marcados saem, porque a pasta inteira e trocada. `apagar_dados_de`: dos
+    modulos removidos, os que tem os dados apagados (o programa cumpre ao
+    abrir). Devolve o caminho do executavel novo."""
     destino = os.path.abspath(destino or pasta_de_instalacao_padrao())
     if not os.path.isfile(os.path.join(programa, EXE)):
         raise ErroInstalacao("Não achei o %s em %s." % (EXE, programa))
@@ -344,8 +384,12 @@ def instalar(programa, destino=None, atalho_menu=True, atalho_area=False,
         etapa = faixa(progresso, 0, 60 if levando else 90)
         if progresso:
             progresso(0, "Copiando o programa")
+        excluir, lista = _escolha_de_modulos(programa, modulos_marcados)
         _copiar_programa(programa, nova, (lambda f, t: etapa(
-            f * 100 / t, "Copiando o programa")) if etapa else None)
+            f * 100 / t, "Copiando o programa")) if etapa else None, excluir)
+        _gravar_escolha(nova, lista)
+        if apagar_dados_de:
+            pm.pedir_apagar_dados(nova, apagar_dados_de)
         with open(os.path.join(nova, "instalado.txt"), "w",
                   encoding="utf-8") as f:
             f.write("Esta pasta é uma instalação do TeleZapp %s.\n" % VERSAO)
@@ -401,7 +445,7 @@ def instalar(programa, destino=None, atalho_menu=True, atalho_area=False,
 
 # ------------------------------------------------------------ criar portatil
 def criar_portatil(programa, pasta_destino, levar_dados_de=None,
-                   progresso=None):
+                   progresso=None, modulos_marcados=None):
     """Cria `pasta_destino\\TeleZapp` com o programa e a pasta `dados` (vazia
     ou com os dados de `levar_dados_de`). Devolve o caminho da pasta."""
     if not os.path.isfile(os.path.join(programa, EXE)):
@@ -420,8 +464,10 @@ def criar_portatil(programa, pasta_destino, levar_dados_de=None,
         etapa = faixa(progresso, 0, 50 if levar_dados_de else 100)
         if progresso:
             progresso(0, "Copiando o programa")
+        excluir, lista = _escolha_de_modulos(programa, modulos_marcados)
         _copiar_programa(programa, alvo, (lambda f, t: etapa(
-            f * 100 / t, "Copiando o programa")) if etapa else None)
+            f * 100 / t, "Copiando o programa")) if etapa else None, excluir)
+        _gravar_escolha(alvo, lista)
         dados = os.path.join(alvo, PASTA_DADOS_PORTATIL)
         os.makedirs(dados)
         if levar_dados_de:

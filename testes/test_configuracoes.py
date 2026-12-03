@@ -426,3 +426,49 @@ def test_conta_desativada_esconde_as_opcoes_do_servico(mod):
     assert "ia_bot_nome" not in chaves()
     mod.cfg.salvar_conta({"id": "t1", "servico": "telegram", "ativa": True})
     assert "ia_bot_nome" in chaves()
+
+
+# ------------------------------------------------------ modulos instalados
+def test_opcoes_por_modulo_apontam_para_opcoes_que_existem():
+    from telezapp import config
+    from telezapp.nucleo import modulos
+    from telezapp.nucleo.configuracoes import OPCOES_POR_MODULO
+    chaves = {o.chave for o in config.OPCOES}
+    assert set(OPCOES_POR_MODULO) <= chaves
+    for precisa in OPCOES_POR_MODULO.values():
+        assert set(precisa) <= set(modulos.codigos())
+
+
+def test_configuracoes_de_chamadas_somem_sem_o_modulo(tmp_path, monkeypatch):
+    from telezapp.nucleo import modulos
+    mod = _modelo(tmp_path, monkeypatch)
+    mod.cfg.salvar_conta({"id": "w1", "servico": "whatsapp"})
+    mod.cfg.salvar_conta({"id": "t1", "servico": "telegram"})
+
+    try:
+        modulos.definir_instalados(
+            ["whatsapp", "telegram", "chamadas_telegram"])
+        assert "chamada_eco" in _todas(mod)
+        assert "chamada_por_link_whatsapp" not in _todas(mod)
+        assert "chat_de_voz_telegram" in _todas(mod)
+        modulos.definir_instalados(["whatsapp", "telegram"])
+        todas = _todas(mod)
+        assert not any(k.startswith(("chamada_", "chat_de_voz"))
+                       for k in todas)
+        assert not any("Chamadas" in g for c in mod.lista_de_categorias()
+                       for g in mod.grupos(c))
+        # sem o modulo do servico, a opcao dele some mesmo com a conta salva
+        modulos.definir_instalados(["telegram"])
+        assert "listas_do_whatsapp" not in _todas(mod)
+    finally:
+        modulos.definir_instalados(None)
+
+
+def _todas(mod):
+    """Todas as opcoes que a pessoa veria, nas categorias e nos grupos."""
+    achadas = set()
+    for cat in mod.lista_de_categorias():
+        achadas |= {o.chave for o in mod.opcoes(cat)}
+        for g in mod.grupos(cat):
+            achadas |= {o.chave for o in mod.opcoes_do_grupo(cat, g)}
+    return achadas

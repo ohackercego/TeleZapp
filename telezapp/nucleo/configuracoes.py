@@ -11,6 +11,7 @@ from telezapp.nucleo import codigo_secreto as cs
 from telezapp.nucleo import filtros_personalizados as fp
 from telezapp.nucleo import lista_conversas as lc
 from telezapp.nucleo import lista_mensagens as lm
+from telezapp.nucleo import modulos
 from telezapp.nucleo import pacotes_de_som
 from telezapp.nucleo.ia import catalogo
 from telezapp.nucleo.pacotes_de_som import EstadoDeSons
@@ -140,6 +141,32 @@ def aviso_experimental(opcao):
             % opcao.rotulo)
 
 
+# Opcoes que so fazem sentido com um modulo instalado: chave -> modulos, dos
+# quais basta UM. As demais valem sempre.
+_CH_WA, _CH_TG = ("chamadas_whatsapp",), ("chamadas_telegram",)
+_CH_QUALQUER = _CH_WA + _CH_TG
+OPCOES_POR_MODULO = {}
+for _modulos, _chaves in (
+        (_CH_QUALQUER, ("chamada_em_espera", "chamada_janela_ao_tocar",
+                        "chamada_eco", "chamada_ruido",
+                        "video_camera_ao_atender",
+                        "chamada_retornar_sem_audio", "chamada_retorno",
+                        "calar_avisos_em_chamada", "tom_de_chamada")),
+        (_CH_WA, ("avisar_chamadas_whatsapp", "chamada_grupo_whatsapp",
+                  "chamada_grupo_video_whatsapp",
+                  "chamada_em_andamento_whatsapp",
+                  "chamada_adicionar_whatsapp", "chamada_por_link_whatsapp")),
+        (_CH_TG, ("chat_de_voz_telegram", "chat_de_voz_avisar_inicio",
+                  "chat_de_voz_iniciar", "chat_de_voz_video"))):
+    for _c in _chaves:
+        OPCOES_POR_MODULO[_c] = _modulos
+
+
+def _modulo_presente(opcao):
+    precisa = OPCOES_POR_MODULO.get(opcao.chave)
+    return precisa is None or any(modulos.instalado(c) for c in precisa)
+
+
 def categorias():
     """Categorias na ordem em que as opcoes aparecem em config.OPCOES."""
     vistas = []
@@ -198,19 +225,20 @@ class ModeloConfiguracoes:
         estiverem."""
         if categoria == CATEGORIA_BUSCA:
             return [o for o in config.buscar_opcoes(self.busca)
-                    if self._ha_conta_para(o)]
+                    if self._ha_conta_para(o) and _modulo_presente(o)]
         return [o for o in config.OPCOES
                 if o.categoria == categoria and not o.grupo
-                and self._ha_conta_para(o)]
+                and self._ha_conta_para(o) and _modulo_presente(o)]
 
     def _ha_conta_para(self, opcao):
         """Opcao de um servico so aparece com uma conta dele cadastrada e
-        ativada (Gerenciar contas)."""
+        ativada (Gerenciar contas), e com o modulo do servico instalado."""
         if not opcao.servico:
             return True
         servicos = set(opcao.servico.split(","))   # "a,b": qualquer um
         return any(d.get("servico") in servicos
                    and d.get("ativa", True) is not False   # desativada: nao
+                   and modulos.instalado(d.get("servico"))
                    for d in self.cfg.contas())
 
     def destinos_da_busca(self):
@@ -263,13 +291,14 @@ class ModeloConfiguracoes:
         vistos = []
         for o in config.OPCOES:
             if o.categoria == categoria and o.grupo and \
-                    o.grupo not in vistos:
-                vistos.append(o.grupo)
+                    o.grupo not in vistos and _modulo_presente(o):
+                vistos.append(o.grupo)    # grupo sem nenhuma opcao: nao tem botao
         return vistos
 
     def opcoes_do_grupo(self, categoria, grupo):
         return [o for o in config.OPCOES
-                if o.categoria == categoria and o.grupo == grupo]
+                if o.categoria == categoria and o.grupo == grupo
+                and _modulo_presente(o)]
 
     def valor(self, chave):
         if chave in self.pendentes:

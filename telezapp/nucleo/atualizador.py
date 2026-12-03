@@ -22,7 +22,8 @@ from telezapp.nucleo.atualizacao import (abrir_url, falha_de_certificado,
 log = logging.getLogger("telezapp.atualizador")
 
 EXE = "TeleZapp.exe"
-MANTER = ("dados", "instalado.txt", "sem-boas-vindas.txt")
+MANTER = ("dados", "instalado.txt", "sem-boas-vindas.txt",
+          "modulos-instalados.txt", "modulos-apagar-dados.txt")
 HOSTS = ("github.com", "api.github.com")
 
 
@@ -121,9 +122,10 @@ def baixar(lanc, pasta, progresso=None, abrir=_abrir, cancelado=None):
     return destino
 
 
-def extrair(arquivo_zip, pasta, progresso=None):
+def extrair(arquivo_zip, pasta, progresso=None, programa=None):
     """Extrai o zip em `pasta` e devolve a pasta TeleZapp de dentro dela.
-    `progresso(feito, total)`: quantos itens ja foram extraidos."""
+    `progresso(feito, total)`: quantos itens ja foram extraidos. `programa`:
+    a pasta do programa em uso; so os modulos instalados nela ficam."""
     shutil.rmtree(pasta, ignore_errors=True)
     os.makedirs(pasta)
     raiz = os.path.realpath(pasta)
@@ -144,7 +146,13 @@ def extrair(arquivo_zip, pasta, progresso=None):
                     progresso(i, len(nomes))
     except zipfile.BadZipFile:
         raise ErroAtualizacao("O arquivo da atualização está corrompido.")
-    return os.path.join(pasta, "TeleZapp")
+    nova = os.path.join(pasta, "TeleZapp")
+    if programa:
+        from telezapp.nucleo import pacote_de_modulos as pm
+        lista = pm.ler_lista(programa)
+        if lista is not None:
+            pm.podar(nova, lista)
+    return nova
 
 
 def _bat(texto):

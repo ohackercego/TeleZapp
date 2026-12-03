@@ -325,7 +325,10 @@ def quadro_para_rgb(dados, largura, altura):
         return bytes(dados)
     if formato == "bgra":
         return bruto.reshape(altura, largura, 4)[:, :, [2, 1, 0]].tobytes()
-    import cv2
+    try:
+        import cv2
+    except ImportError:
+        return None
     yuv = bruto.reshape(altura * 3 // 2, largura)
     return cv2.cvtColor(yuv, cv2.COLOR_YUV2RGB_I420).tobytes()
 
@@ -394,7 +397,11 @@ class Mosaico:
             return larg, alt, rgb
         import math
 
-        import cv2
+        try:
+            import cv2
+        except ImportError:
+            larg, alt, rgb, _ = quadros[0]
+            return larg, alt, rgb
         import numpy as np
         colunas = math.ceil(math.sqrt(len(quadros)))
         linhas = math.ceil(len(quadros) / colunas)

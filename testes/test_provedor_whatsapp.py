@@ -5346,11 +5346,11 @@ def test_ler_conversa_com_mensagem_apagada_pelo_autor_avisa_o_estado(amb):
     amb.f["Message"](amb.c, evento("M1", E.Message(conversation="Oi")))
     esperar(amb.fila, ev.MensagemNova)
     comum = amb.banco.mensagem("w1", cid, "M1")
-    # leitura comum: so o recibo, sem aviso de estado
+    # leitura comum: recibo e tambem o aviso de estado
     amb.p.marcar_como_lida(cid)
     amb.p.enviar_texto(cid, "x")
     esperar(amb.fila, ev.MensagemNova)
-    assert not getattr(amb.c, "patches", [])
+    assert len(getattr(amb.c, "patches", [])) == 1
     # o autor apaga a mensagem, que fica guardada pela opcao de manter
     amb.f["Message"](amb.c, evento("M2", E.Message(conversation="Segredo")))
     esperar(amb.fila, ev.MensagemNova)
@@ -5361,8 +5361,8 @@ def test_ler_conversa_com_mensagem_apagada_pelo_autor_avisa_o_estado(amb):
     amb.p.enviar_texto(cid, "y")
     esperar(amb.fila, ev.MensagemNova)
     patches = getattr(amb.c, "patches", [])
-    assert len(patches) == 1
-    mut = patches[0].Mutations[0]
+    assert len(patches) == 2
+    mut = patches[-1].Mutations[0]
     assert list(mut.Index)[0] == "markChatAsRead"
     assert mut.Value.markChatAsReadAction.read is True
     assert comum is not None

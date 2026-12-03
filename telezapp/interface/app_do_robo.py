@@ -212,6 +212,11 @@ class JanelaAppDoRobo(wx.Frame):
         finally:
             dlg.Destroy()
         caminho = ""
+        from telezapp.nucleo import modulos
+        if not modulos.instalado("imagem_video"):
+            self._falar(modulos.aviso_de_ausente("imagem_video"))
+            self.responder("scan_qr_popup_closed")
+            return
         if not camera:
             with wx.FileDialog(self, "Imagem com o código QR", wildcard=(
                     "Imagens|*.png;*.jpg;*.jpeg;*.bmp;*.webp|Todos|*.*"),

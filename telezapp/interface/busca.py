@@ -15,6 +15,7 @@ import wx
 
 from telezapp.nucleo import busca
 from telezapp.nucleo import modelos as m
+from telezapp.nucleo import modulos
 
 LIMITE_DE_RESULTADOS = 500
 
@@ -59,7 +60,8 @@ class DialogoBusca(wx.Dialog):
         # --- onde
         self.cb_servico, self.servicos = self._com_lista(
             "&Serviço:", "Serviços",
-            [(s, m.SERVICOS[s]) for s in ("whatsapp", "telegram")])
+            [(s, m.SERVICOS[s]) for s in ("whatsapp", "telegram")
+             if modulos.instalado(s)])
         self.cb_conta, self.lista_contas = self._com_lista(
             "Co&nta:", "Contas", self.contas)
         self.cb_tipo_conv, self.tipos_conv = self._com_lista(

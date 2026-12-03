@@ -63,7 +63,6 @@ from telezapp.midia import dispositivos
 from telezapp.midia import eco as midia_eco
 from telezapp.midia import envio
 from telezapp.midia import prioridade
-from telezapp.provedores import chamadas_whatsapp
 from telezapp.midia import velocidade as vel
 from telezapp.midia.gravador import (LONGA_PARA_CODIFICAR_NA_HORA, MICROFONE,
                                      SOM_E_MICROFONE, SOM_INTERNO,
@@ -79,6 +78,7 @@ from telezapp.provedores.base import ErroMidia, ErroPerfil, ErroPrivacidade
 from telezapp.nucleo import atualizacao
 from telezapp.nucleo import atualizador
 from telezapp.nucleo import inicializacao
+from telezapp.nucleo import modulos
 from telezapp.nucleo import atalhos as nucleo_atalhos
 from telezapp.nucleo import mencoes as nucleo_mencoes
 from telezapp.nucleo import aparencia
@@ -118,6 +118,26 @@ REACOES_DA_CHAMADA = (("👍", "curti"), ("❤️", "coração"), ("😂", "risa
                       ("🙏", "obrigado"), ("👏", "palmas"), ("🎉", "festa"))
 
 INTERVALO_VIGIA_TRANCADAS_MS = 1000
+
+# Itens de menu que so existem com um modulo instalado: chave -> modulos dos
+# quais ao menos UM precisa estar instalado.
+_CHAMADAS_DE_QUALQUER = ("chamadas_whatsapp", "chamadas_telegram")
+ITENS_POR_MODULO = {}
+for _chaves, _precisa in (
+        (("nova_chamada", "nova_chamada_video", "ligar", "ligar_video",
+          "chamada_camera", "chamada_tela", "chamada_som_pc",
+          "chamada_janela", "chamada_mudo", "chamada_tempo",
+          "chamada_desligar", "ver_chamadas"), _CHAMADAS_DE_QUALQUER),
+        # so o WhatsApp tem chamada por link, sala, mao levantada e grupo
+        (("chamada_link_entrar", "chamada_link_criar",
+          "chamada_link_criar_video", "chamada_sala", "chamada_aprovacao",
+          "chamada_reagir", "chamada_mao", "chamada_maos",
+          "chamada_video_de", "chamada_historico", "chamada_adicionar"),
+         ("chamadas_whatsapp",)),
+        (("chat_de_voz", "chat_de_voz_iniciar", "chat_de_voz_quem",
+          "chat_de_voz_sair"), ("chamadas_telegram",))):
+    for _c in _chaves:
+        ITENS_POR_MODULO[_c] = _precisa
 
 MARCADOR = "marcador"
 ATALHOS_GLOBAIS = ("mostrar_janela", "atender_global", "recusar_global")
@@ -1182,11 +1202,15 @@ class Janela(wx.Frame):
         item(m_fer, "reiniciar", "Reiniciar o Tele&Zapp")
         item(m_fer, "sair", "&Sair\tCtrl+Q")
 
-        for submenu, rotulo in ((m_novo, "&Novo"), (m_ir, "&Ir para"),
+        self._esconder_itens_de_modulos(m_cham)
+        menus_da_barra = ((m_novo, "&Novo"), (m_ir, "&Ir para"),
                                 (m_msg, "&Mensagens"), (m_conv, "C&onversas"),
                                 (m_busca, "&Busca"), (m_ctt, "Conta&tos"), (m_cham, "C&hamadas"),
                                 (m_mid, "Mí&dias"), (m_exib, "&Exibir"),
-                                (m_fer, "&Ferramentas"), (m_aj, "A&juda")):
+                                (m_fer, "&Ferramentas"), (m_aj, "A&juda"))
+        for submenu, rotulo in menus_da_barra:
+            if submenu is m_cham and m_cham.GetMenuItemCount() == 0:
+                continue          # nenhum modulo de chamadas instalado
             raiz.AppendSubMenu(submenu, rotulo)
         barra.Append(raiz, "Menu")        # Alt sozinho ja abre; Alt M fica livre
         self.SetMenuBar(barra)
@@ -2246,18 +2270,48 @@ class Janela(wx.Frame):
                          "busca_global": ("telegram", "busca_criterios"),
                          "busca_canais": ("whatsapp", "busca_criterios")}
 
+    # itens que so existem com um modulo instalado (os modulos nao mudam com
+    # o programa aberto, entao saem uma vez, ao montar o menu). Cada valor e
+    # a lista de modulos de que ao menos UM precisa estar instalado.
+    ITENS_POR_MODULO = ITENS_POR_MODULO
+
+    def _esconder_itens_de_modulos(self, m_cham):
+        for chave, precisa in self.ITENS_POR_MODULO.items():
+            if any(modulos.instalado(c) for c in precisa):
+                continue
+            item, menu = self.itens[chave], self._menu_do_item[chave]
+            if menu.FindItemById(item.GetId()) is not None:
+                menu.Remove(item)
+        # sobram separadores soltos (no comeco, no fim ou em fila)
+        itens = list(m_cham.GetMenuItems())
+        anterior_separador = True
+        for it in itens:
+            if it.IsSeparator():
+                if anterior_separador:
+                    m_cham.Remove(it)
+                anterior_separador = True
+            else:
+                anterior_separador = False
+        sobra = list(m_cham.GetMenuItems())
+        if sobra and sobra[-1].IsSeparator():
+            m_cham.Remove(sobra[-1])
+
     def _ajustar_menu_por_contas(self):
         """Tira do menu o que e de um servico sem conta cadastrada (a Meta AI
         sem WhatsApp) e poe de volta, no mesmo lugar, quando a conta
         aparece."""
         servicos = {d.get("servico") for d in self.cfg.contas()
-                    if d.get("ativa", True) is not False}
+                    if d.get("ativa", True) is not False
+                    and modulos.instalado(d.get("servico"))}
         for chave, (servico, acima) in self.ITENS_POR_SERVICO.items():
             item, menu = self.itens[chave], self._menu_do_item[chave]
             presente = menu.FindItemById(item.GetId()) is not None
             if servico in servicos and not presente:
                 ids = [i.GetId() for i in menu.GetMenuItems()]
-                menu.Insert(ids.index(self.itens[acima].GetId()) + 1, item)
+                ancora = self.itens[acima].GetId()
+                if ancora not in ids:      # a chamada de video saiu do menu
+                    ancora = self.itens["nova_msg"].GetId()
+                menu.Insert(ids.index(ancora) + 1, item)
             elif servico not in servicos and presente:
                 menu.Remove(item)
 
@@ -2268,7 +2322,17 @@ class Janela(wx.Frame):
 
     def _escolher_servico_e_adicionar(self, texto):
         """Janela para escolher o servico; depois, a tela de dados dele."""
-        servicos = ["telegram", "whatsapp"]
+        servicos = [s for s in ("telegram", "whatsapp")
+                    if modulos.instalado(s)]
+        if not servicos:
+            wx.MessageBox("Nenhum serviço está instalado. Para adicionar "
+                          "uma conta, execute o instalador do TeleZapp de "
+                          "novo e marque o módulo WhatsApp ou o Telegram.",
+                          NOME, wx.OK | wx.ICON_WARNING, self)
+            return
+        if len(servicos) == 1:
+            self.adicionar_conta(servicos[0])
+            return
         dlg = wx.SingleChoiceDialog(self, texto, "Adicionar conta",
                                     [m.SERVICOS[x] for x in servicos])
         try:
@@ -13955,8 +14019,11 @@ class Janela(wx.Frame):
         midia_eco.definir(self.cfg.get("chamada_eco"),
                           self.cfg.get("chamada_ruido"),
                           self.cfg.get("chamada_retorno"))
-        chamadas_whatsapp.definir_retornar_sem_audio(
-            self.cfg.get("chamada_retornar_sem_audio"))
+        if modulos.instalado("chamadas_whatsapp"):
+            # fica aqui dentro: sem o modulo, o arquivo nem existe
+            from telezapp.provedores import chamadas_whatsapp
+            chamadas_whatsapp.definir_retornar_sem_audio(
+                self.cfg.get("chamada_retornar_sem_audio"))
 
     def _carregar_limites_ia(self):
         self._carregar_eco()
@@ -14698,7 +14765,8 @@ class Janela(wx.Frame):
                     lanc, espera, baixando,
                     cancelado=lambda: cancelou[0])
                 nova = atualizador.extrair(
-                    arquivo, os.path.join(espera, "novo"), extraindo)
+                    arquivo, os.path.join(espera, "novo"), extraindo,
+                    programa)
                 erro = ""
             except atualizador.ErroAtualizacao as e:
                 nova, erro = None, str(e)

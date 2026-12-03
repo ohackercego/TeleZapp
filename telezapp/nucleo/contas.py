@@ -14,6 +14,7 @@ import uuid
 from telezapp import config
 from telezapp.midia import armazem
 from telezapp.nucleo import eventos as ev
+from telezapp.nucleo import modulos
 from telezapp.nucleo.modelos import Conta
 
 log = logging.getLogger("telezapp.contas")
@@ -36,7 +37,19 @@ class Contas:
         self._historico = {}      # conta_id -> opcao de historico (WhatsApp)
         barramento.ouvir(self._ao_evento)
 
+    @staticmethod
+    def modulo_ausente(servico):
+        """Aviso se o modulo do servico nao esta instalado; "" se esta (ou se
+        o servico nao tem modulo)."""
+        if servico in modulos.codigos():
+            return modulos.aviso_de_ausente(servico)
+        return ""
+
     def _criar_provedor(self, conta):
+        if self.modulo_ausente(conta.servico):
+            log.warning("conta %s: %s", conta.id,
+                        self.modulo_ausente(conta.servico))
+            return None
         if conta.servico == "telegram":
             cred = self.credenciais_telegram()
             if cred is None:
@@ -57,6 +70,10 @@ class Contas:
         return None
 
     def _ligar(self, conta):
+        if self.modulo_ausente(conta.servico):
+            log.warning("conta %s não liga: %s", conta.id,
+                        self.modulo_ausente(conta.servico))
+            return False
         if not config.preparar_pasta_da_conta(conta.id):
             return False
         p = self.fabrica(conta)
@@ -85,6 +102,18 @@ class Contas:
                 self.barramento.publicar(ev.EstadoConta(
                     conta.id, ev.DESCONECTADA, "desativada"))
                 log.info("conta %s desativada: não conecta", conta.id)
+                continue
+            if self.modulo_ausente(conta.servico):
+                # a conta fica salva (sessao e historico intactos); so nao
+                # conecta ate o modulo voltar
+                self.contas[conta.id] = conta
+                self.barramento.publicar(ev.EstadoConta(
+                    conta.id, ev.DESCONECTADA, "módulo não instalado"))
+                self.barramento.publicar(ev.Aviso(
+                    conta.id, "A conta %s não conecta: %s" % (
+                        conta.nome or conta.id,
+                        self.modulo_ausente(conta.servico)), False))
+                log.info("conta %s: módulo não instalado", conta.id)
                 continue
             if not self._ligar(conta):
                 self.barramento.publicar(ev.Aviso(
@@ -115,7 +144,9 @@ class Contas:
     def ativar(self, conta_id):
         """Liga de novo uma conta desativada (conecta na hora)."""
         conta = self.contas.get(conta_id)
-        if conta is None or not self._guardar_ativa(conta_id, True):
+        if conta is None or self.modulo_ausente(conta.servico):
+            return False
+        if not self._guardar_ativa(conta_id, True):
             return False
         log.info("conta %s ativada", conta_id)
         if conta_id in self.provedores:
@@ -204,12 +235,7 @@ class Contas:
             p.parar()
         self.contas.pop(conta_id, None)
         self._novas.discard(conta_id)
-        self.cfg.remover_conta(conta_id)
-        if self.banco is not None:
-            self.banco.apagar_conta(conta_id)
-        apagar_sessao(conta_id)
-        armazem.apagar_conta(conta_id)
-        config.limpar_pasta_da_conta(conta_id)
+        remover_dados(self.cfg, self.banco, conta_id)
         log.info("conta %s removida", conta_id)
 
     def provedor(self, conta_id):
@@ -279,6 +305,18 @@ class Contas:
             if p is not None:
                 p.parar()
             log.info("login de conta nova cancelado")
+
+
+def remover_dados(cfg, banco, conta_id):
+    """Tira a conta da configuracao e apaga tudo dela: conversas, mensagens,
+    sessao e midias. Serve a remocao pela janela e ao pedido do instalador
+    de apagar os dados de um modulo removido."""
+    cfg.remover_conta(conta_id)
+    if banco is not None:
+        banco.apagar_conta(conta_id)
+    apagar_sessao(conta_id)
+    armazem.apagar_conta(conta_id)
+    config.limpar_pasta_da_conta(conta_id)
 
 
 def apagar_sessao(conta_id, pasta=None):
