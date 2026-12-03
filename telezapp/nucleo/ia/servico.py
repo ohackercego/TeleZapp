@@ -49,6 +49,7 @@ class Resultado:
     provedor: str          # nome legivel
     modelo: str
     via_quadros: bool = False   # video visto por quadros (sem a fala)
+    falhas: tuple = ()     # "Provedor: motivo" dos que falharam antes
 
 
 def _mime(caminho, dados, genero):
@@ -264,28 +265,42 @@ def executar_em_ordem(genero, caminho, ordem, chave_de, modelos, perfil,
     ({chave: executor}, como `meta`) tem os bots e a Meta AI no meio da
     `ordem`, cada um na sua posicao entre os provedores."""
     r = None
+    falhas = []
     if meta is not None:
         try:
             r = executar_meta(genero, caminho, perfil, meta)
         except ErroIA as e:
             log.info("Meta AI falhou (%s); seguindo a ordem dos provedores",
                      e.codigo)
+            falhas.append(_falha("Meta AI", e))
         except Exception:
             log.exception("Meta AI")
     if r is None and externos:
         r = _em_ordem_com_externos(genero, caminho, ordem, chave_de, modelos,
-                                   perfil, enviar, ao_tentar, externos)
+                                   perfil, enviar, ao_tentar, externos,
+                                   falhas)
     elif r is None:
         r = _executar_em_ordem(genero, caminho, ordem, chave_de, modelos,
-                               perfil, enviar, ao_tentar)
+                               perfil, enviar, ao_tentar, falhas=falhas)
+    r.falhas = tuple(falhas)
+    log.info("%s respondeu (%s)%s", r.provedor, genero,
+             "; falharam antes: " + "; ".join(falhas) if falhas else "")
     if genero == "video" and r.via_quadros and ordem_audio:
         r.texto += "\n\n" + _fala_do_video(
             caminho, ordem_audio, chave_de, modelos, perfil, enviar)
     return r
 
 
+def _falha(nome, erro):
+    """Uma linha curta do que falhou, para mostrar junto ao resultado."""
+    texto = (erro.texto or erro.codigo or "").strip()
+    if texto.lower().startswith(nome.lower() + ":"):
+        texto = texto[len(nome) + 1:].strip()
+    return "%s: %s" % (nome, texto[:120])
+
+
 def _em_ordem_com_externos(genero, caminho, ordem, chave_de, modelos, perfil,
-                           enviar, ao_tentar, externos):
+                           enviar, ao_tentar, externos, falhas=None):
     """A ordem com os externos no meio: os provedores seguidos viram um
     trecho, tentado por `_executar_em_ordem`; cada externo e tentado na sua
     vez. A falha de um (que valha tentar outro) passa ao proximo."""
@@ -298,7 +313,8 @@ def _em_ordem_com_externos(genero, caminho, ordem, chave_de, modelos, perfil,
         if trecho:
             try:
                 return _executar_em_ordem(genero, caminho, trecho, chave_de,
-                                          modelos, perfil, enviar, ao_tentar)
+                                          modelos, perfil, enviar, ao_tentar,
+                                          falhas=falhas)
             except ErroIA as e:
                 if e.codigo not in PROXIMO_PROVEDOR:
                     raise
@@ -313,6 +329,8 @@ def _em_ordem_com_externos(genero, caminho, ordem, chave_de, modelos, perfil,
         except ErroIA as e:
             log.info("%s falhou (%s); seguindo a ordem", nome, e.codigo)
             ultimo = ErroIA(e.codigo, e.texto)
+            if falhas is not None:
+                falhas.append(_falha(nome, e))
         except Exception:
             log.exception(nome)
     if ultimo is not None:
@@ -366,7 +384,7 @@ def _fala_do_video(caminho, ordem_audio, chave_de, modelos, perfil, enviar):
 
 
 def _executar_em_ordem(genero, caminho, ordem, chave_de, modelos, perfil,
-                       enviar, ao_tentar, mime=None):
+                       enviar, ao_tentar, mime=None, falhas=None):
     ultimo = None
     tentados = 0
     for provedor in ordem:
@@ -389,6 +407,8 @@ def _executar_em_ordem(genero, caminho, ordem, chave_de, modelos, perfil,
                      e.codigo)
             ultimo = ErroIA(e.codigo, "%s: %s" % (
                 cat.PROVEDORES[provedor].nome, e.texto))
+            if falhas is not None:
+                falhas.append(_falha(cat.PROVEDORES[provedor].nome, e))
     if ultimo is not None:
         raise ultimo
     raise ErroIA("provedor", "Nenhum provedor com chave está ligado para "

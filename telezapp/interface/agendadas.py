@@ -22,7 +22,7 @@ class DialogoAgendar(wx.Dialog):
 
     def __init__(self, pai, destino, texto="", editar_texto=True,
                  titulo="Agendar mensagem", agora=None, quando=None,
-                 local=False, resumo="", falar=None):
+                 local=False, resumo="", falar=None, nativa=False):
         super().__init__(pai, title=titulo,
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self._agora = agora or datetime.now
@@ -33,7 +33,14 @@ class DialogoAgendar(wx.Dialog):
         if quando is not None:
             data, hora = quando.strftime("%d/%m/%Y"), quando.strftime("%H:%M")
         lay = wx.BoxSizer(wx.VERTICAL)
-        if local:
+        if local and nativa:
+            aviso = ("Agendar para %s. De 10 minutos a 14 dias à frente, o "
+                     "WhatsApp guarda a mensagem, com ou sem arquivo, e a "
+                     "entrega na hora marcada, mesmo com o TeleZapp "
+                     "fechado. Para um horário mais próximo, o TeleZapp "
+                     "envia na hora, e por isso precisa estar aberto e "
+                     "conectado." % destino)
+        elif local:
             aviso = ("Agendar para %s. O WhatsApp não guarda mensagens "
                      "agendadas: o TeleZapp envia na hora marcada, e por isso "
                      "precisa estar aberto e conectado nessa hora. Se estiver "
@@ -139,12 +146,13 @@ class DialogoAgendadas(wx.Dialog):
     (ok, motivo); os três bloqueiam e rodam fora da janela."""
 
     def __init__(self, pai, destino, carregar, mudar, cancelar, falar=None,
-                 agora=None, local=False):
+                 agora=None, local=False, nativa=False):
         super().__init__(pai, title="Mensagens agendadas",
                          size=(640, 460),
                          style=wx.DEFAULT_DIALOG_STYLE | wx.RESIZE_BORDER)
         self.destino = destino
         self.local = local
+        self.nativa = nativa
         self.carregar_fn, self.mudar_fn, self.cancelar_fn = (
             carregar, mudar, cancelar)
         self.falar = falar or (lambda texto: None)
@@ -237,6 +245,7 @@ class DialogoAgendadas(wx.Dialog):
             return
         dlg = DialogoAgendar(self, self.destino, x["texto"],
                              editar_texto=False, local=self.local,
+                             nativa=self.nativa,
                              titulo="Mudar o horário da mensagem",
                              agora=self._agora, quando=x["quando"])
         try:

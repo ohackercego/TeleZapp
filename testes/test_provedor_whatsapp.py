@@ -6232,3 +6232,192 @@ def test_figurinha_com_som_sai_como_stickermessage_com_audio(tmp_path):
     com = p._com_contexto(msg, ContextInfo(isForwarded=True))
     assert Message.FromString(com.SerializeToString()).stickerMessage \
         .contextInfo.isForwarded
+
+
+def test_mensagem_agendada_cifrada_diz_que_nao_abre():
+    x = E.Message()
+    c = x.conditionalRevealMessage
+    c.encPayload = b"\x01\x02\x03"
+    c.encIV = b"\x04" * 12
+    c.revealKeyID = "abc"
+    c.conditionalRevealMessageType = \
+        E.ConditionalRevealMessage.SCHEDULED_MESSAGE
+    tipo, texto, *_ = wa.conteudo_de(x)
+    assert tipo == m.OUTRO
+    assert texto.startswith("mensagem agendada do WhatsApp")
+    assert not texto.startswith("tipo do WhatsApp")
+
+
+def test_mensagem_agendada_fica_guardada_e_abre_com_a_chave(tmp_path):
+    import base64
+    import types as tipos
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    nev = wa.eventos_do_neonize()
+    chave, vetor = b"k" * 32, b"v" * 12
+    aberta = E.Message(conversation="Teste as 1629")
+    x = E.Message()
+    c = x.conditionalRevealMessage
+    c.encPayload = AESGCM(chave).encrypt(vetor, aberta.SerializeToString(),
+                                         None)
+    c.encIV = vetor
+    c.revealKeyID = "CHAVE1"
+    evento = nev.MessageEv()
+    evento.Info.ID = "3A70"
+    evento.Info.Timestamp = 1796326190
+    evento.Message.CopyFrom(x)
+
+    p = wa.ProvedorWhatsApp.__new__(wa.ProvedorWhatsApp)
+    p.conta = tipos.SimpleNamespace(id="conta1")
+    p.pasta_sessoes = str(tmp_path)
+    recebidas = []
+    p._ao_receber = lambda cliente, ev: recebidas.append(ev)
+    # o pacote cifrado fica guardado, sem virar mensagem
+    assert p._guardar_agendada(evento) is True
+    assert recebidas == []
+    # a chave de outra mensagem nao abre nada
+    p._ao_agendada_revelada(None, tipos.SimpleNamespace(
+        RevealKeyID="OUTRA", RevealKey=base64.b64encode(chave).decode()))
+    assert recebidas == []
+    # a chave certa traz o texto real, como mensagem nova
+    p._ao_agendada_revelada(None, tipos.SimpleNamespace(
+        RevealKeyID="CHAVE1", RevealKey=base64.b64encode(chave).decode()))
+    assert len(recebidas) == 1
+    assert recebidas[0].Message.conversation == "Teste as 1629"
+    assert recebidas[0].Info.ID == "3A70"
+    # e o pacote nao fica guardado para sempre
+    assert p._agendadas_lidas() == {}
+    # mensagem comum nao e tratada como agendada
+    comum = nev.MessageEv()
+    comum.Message.conversation = "oi"
+    assert p._guardar_agendada(comum) is False
+
+
+def test_agendar_texto_usa_o_agendamento_do_whatsapp(tmp_path):
+    import types as tipos
+    from datetime import datetime, timedelta
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    enviados, cancelados = [], []
+
+    class Cliente:
+        def send_scheduled_message(self, para, msg, chave_id, chave, quando):
+            enviados.append((msg, chave_id, chave, quando))
+            return tipos.SimpleNamespace(ID="3AAGEND")
+
+        def send_message(self, para, msg):
+            cancelados.append(msg)
+
+    p = wa.ProvedorWhatsApp.__new__(wa.ProvedorWhatsApp)
+    p.conta = tipos.SimpleNamespace(id="conta1")
+    p.pasta_sessoes = str(tmp_path)
+    p.cliente = Cliente()
+    p.banco = tipos.SimpleNamespace(agendadas=lambda conta, cid: [])
+    p._conectada = True
+    p._jid = lambda cid: cid
+    p._mensagem_de_texto = lambda cid, texto, resp, mencoes=None: E.Message(
+        conversation=texto)
+    registradas = []
+    p._registrar_enviada = lambda resp, cid, texto, resp_a="": \
+        registradas.append((resp.ID, cid, texto))
+
+    perto = datetime.now() + timedelta(minutes=3)
+    longe = datetime.now() + timedelta(days=15)
+    ok = datetime.now() + timedelta(hours=1)
+    assert not p.agenda_nativa(perto) and not p.agenda_nativa(longe)
+    assert p.agenda_nativa(ok)
+    assert p.agendamento_local(perto) and not p.agendamento_local(ok)
+    assert not p.agendamento_local(ok, com_arquivo=True)
+
+    assert p.agendar_texto("5511@s.whatsapp.net", "ate logo", ok) == (True, "")
+    msg, chave_id, chave, quando = enviados[0]
+    c = msg.conditionalRevealMessage
+    assert c.revealKeyID == chave_id and len(chave) == 32
+    aberta = E.Message.FromString(
+        AESGCM(chave).decrypt(bytes(c.encIV), bytes(c.encPayload), None))
+    assert aberta.conversation == "ate logo"
+    assert quando % 60 == 0
+
+    itens = p.agendadas("5511@s.whatsapp.net")
+    assert [i["id"] for i in itens] == ["n:3AAGEND"]
+    assert itens[0]["texto"] == "ate logo"
+
+    # cancelar manda o MESSAGE_UNSCHEDULE com o id da mensagem
+    assert p.cancelar_agendadas("5511@s.whatsapp.net", ["n:3AAGEND"]) == \
+        (True, "")
+    pm = cancelados[0].protocolMessage
+    assert pm.type == pm.MESSAGE_UNSCHEDULE and pm.key.ID == "3AAGEND"
+    assert p.agendadas("5511@s.whatsapp.net") == []
+
+    # na hora marcada a mensagem entra na conversa como enviada
+    p.agendar_texto("5511@s.whatsapp.net", "agora", ok)
+    p._fechar_nativas(time.time() + 7200)
+    assert registradas == [("3AAGEND", "5511@s.whatsapp.net", "agora")]
+    assert p._minhas_lidas() == {}
+
+
+def test_agendar_arquivo_usa_o_agendamento_do_whatsapp(tmp_path, monkeypatch):
+    import types as tipos
+    from datetime import datetime, timedelta
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from telezapp import config
+    from telezapp.midia import envio
+    monkeypatch.setattr(config, "pasta",
+                        lambda *partes: str(tmp_path))
+    enviados, cancelados = [], []
+
+    class Cliente:
+        def send_scheduled_message(self, para, msg, chave_id, chave, quando):
+            enviados.append((msg, chave_id, chave, quando))
+            return tipos.SimpleNamespace(ID="3AFOTO%d" % len(enviados))
+
+        def send_message(self, para, msg):
+            cancelados.append(msg)
+
+    p = wa.ProvedorWhatsApp.__new__(wa.ProvedorWhatsApp)
+    p.conta = tipos.SimpleNamespace(id="conta1")
+    p.pasta_sessoes = str(tmp_path)
+    p.cliente = Cliente()
+    p.banco = tipos.SimpleNamespace(agendadas=lambda conta, cid: [])
+    p._conectada = True
+    p._jid = lambda cid: cid
+    p._anexo_que_o_whatsapp_toca = lambda a: a
+    p._contexto_da_midia = lambda cid, leg, resp, men: (leg, None)
+    p._tem_transferencias = lambda: False
+    p._prazo_da_conversa = lambda cid: 0
+    p._mensagem_de_midia = lambda a, leg: E.Message(
+        documentMessage=E.DocumentMessage(caption=leg, fileName=a.nome))
+    registradas = []
+    p._registrar_enviada = lambda resp, cid, texto, resp_a="", **kw: \
+        registradas.append((resp.ID, cid, texto, kw))
+
+    arquivo = tmp_path / "relatorio.pdf"
+    arquivo.write_bytes(b"conteudo")
+    anexo = envio.Anexo(str(arquivo), m.DOCUMENTO, "relatorio.pdf",
+                        "application/pdf", 8)
+    cid = "5511@s.whatsapp.net"
+    ok = datetime.now() + timedelta(hours=1)
+    assert p.agendar_arquivo(cid, anexo, "veja", ok) == (True, "")
+    msg, chave_id, chave, _ = enviados[0]
+    c = msg.conditionalRevealMessage
+    aberta = E.Message.FromString(
+        AESGCM(chave).decrypt(bytes(c.encIV), bytes(c.encPayload), None))
+    assert aberta.documentMessage.caption == "veja"
+    itens = p.agendadas(cid)
+    assert [i["id"] for i in itens] == ["n:3AFOTO1"]
+    assert "relatorio.pdf" in itens[0]["texto"] and "veja" in itens[0]["texto"]
+    copia = p._minhas_lidas()["3AFOTO1"]["anexo"]["copia"]
+    assert os.path.isfile(copia)
+
+    # mudar o horario reagenda a mesma mensagem e fica com a copia
+    assert p.mudar_horario_agendada(cid, "n:3AFOTO1",
+                                    ok + timedelta(hours=2)) == (True, "")
+    assert os.path.isfile(copia)
+    assert p.cancelar_agendadas(cid, ["n:3AFOTO2"]) == (True, "")
+    assert not os.path.isfile(copia)
+
+    # na hora marcada a midia entra na conversa como enviada
+    p.agendar_arquivo(cid, anexo, "", ok)
+    p._fechar_nativas(time.time() + 7200)
+    assert registradas[0][1:3] == (cid, "")
+    assert registradas[0][3]["tipo"] == m.DOCUMENTO
+    assert registradas[0][3]["nome_arquivo"] == "relatorio.pdf"
+    assert registradas[0][3]["arquivo"][1] is True

@@ -13,6 +13,10 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 
 - **Conversa lida avisa o celular também em conta comercial** (`provedores/whatsapp.py`, envio de `_conversa_lida_no_estado`): a conversa lida vai sempre também como aviso de estado, não só quando há mensagem apagada pelo autor; o recibo sozinho não tira a marca de não lida do celular quando a conta comercial fala por outro endereço (LID). Sem teste no celular.
 
+- **Mensagem agendada nativa do WhatsApp** (`provedores/whatsapp.py`, `interface/agendadas.py`, `interface/janela.py`): recebe o pacote cifrado (`conditionalRevealMessage`), guarda em `<conta>-agendadas.json` e abre na revelação (evento 58 da DLL). No envio, `agendar_texto` e `agendar_arquivo` usam `SendScheduledMessage` (AES-256-GCM, meta `scheduled_message`) quando `agenda_nativa(quando)` (10 min a 14 dias, conectado, DLL nova, não canal nem status); a mídia sobe na hora e fica uma cópia em `agendadas`. Lista em `<conta>-agendadas-minhas.json` (id `n:<id>`); cancelar = `MESSAGE_UNSCHEDULE` (`edit=7`); mudar horário reagenda a mesma mensagem; `_fechar_nativas` registra na hora marcada; apagar em outro aparelho descarta a ficha. Fora da janela, continua a agenda local.
+
+- **IA: "falharam antes"** (`nucleo/ia/servico.py`): `Resultado.falhas` guarda "Provedor: motivo" dos que falharam antes do que respondeu, e o log registra.
+
 ## 2026.12.1.0
 
 - **Modelo de empresa com PDF, foto ou vídeo no cabeçalho vira mídia** (`provedores/whatsapp.py::cabecalho_de_modelo`, `conteudo_de`, `ficha_de`): o `templateMessage.hydratedTemplate` com `documentMessage`/`imageMessage`/`videoMessage` era lido só como texto, sem anexo nem botões de salvar/baixar. Agora a mensagem tem o tipo da mídia, o texto e os botões do modelo ficam como legenda e a ficha guarda o anexo para baixar. Relato do Feedback de 01/12 (com log).
