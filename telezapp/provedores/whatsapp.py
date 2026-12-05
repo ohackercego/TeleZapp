@@ -5339,10 +5339,30 @@ class ProvedorWhatsApp(Provedor):
                 self._disponivel = True
             if not cid.endswith("@g.us"):
                 jid = self._jid(cid)
-                self._observadas[jid_texto(jid)] = cid
+                for forma in self._formas_da_pessoa(jid):
+                    self._observadas[forma] = cid
                 self.cliente.subscribe_presence(jid)
         except Exception as e:
             log.warning("não consegui observar a presença: %r", e)
+
+    def _formas_da_pessoa(self, jid):
+        """O endereco assinado e o outro da mesma pessoa (telefone <-> LID):
+        o servidor responde a presenca com o endereco que quiser, e sem casar
+        os dois o titulo da janela e a lista de contatos online nunca
+        recebiam a resposta (logs de 05/12/2026: 100% sem par)."""
+        formas = [jid_texto(jid)]
+        try:
+            if jid.Server == "s.whatsapp.net":
+                outro = self._lid_do_pn(jid)
+                if outro is not None and outro.User:
+                    formas.append(jid_texto(outro))
+            elif jid.Server == "lid":
+                outro = self._pn_do_lid(jid)
+                if outro is not None and outro.User:
+                    formas.append(jid_texto(outro))
+        except Exception:
+            pass
+        return formas
 
     def _largar_presenca(self, cid):
         if self._presenca_cid != cid:
@@ -5446,7 +5466,8 @@ class ProvedorWhatsApp(Provedor):
                     break
                 try:
                     jid = self._jid(cid)
-                    self._varridas[jid_texto(jid)] = cid
+                    for forma in self._formas_da_pessoa(jid):
+                        self._varridas[forma] = cid
                     self.cliente.subscribe_presence(jid)
                 except Exception as e:
                     log.warning("não consegui verificar uma pessoa: %r", e)
@@ -5505,6 +5526,11 @@ class ProvedorWhatsApp(Provedor):
             self._presencas_recebidas += 1
             if jid_texto(e.From) not in self._varridas and                     jid_texto(e.From) not in self._observadas:
                 self._presencas_sem_par += 1
+                if self._presencas_sem_par <= 3:
+                    log.info("presença de endereço não reconhecido: "
+                             "servidor=%s, %d dígitos, resolvido=%s",
+                             e.From.Server, len(e.From.User),
+                             cid.endswith("@s.whatsapp.net"))
             if e.Unavailable:
                 self.barramento.publicar(ev.Presenca(
                     self.conta.id, cid, "offline",

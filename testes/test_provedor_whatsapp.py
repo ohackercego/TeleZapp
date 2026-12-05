@@ -6502,3 +6502,23 @@ def test_agendar_arquivo_usa_o_agendamento_do_whatsapp(tmp_path, monkeypatch):
     assert registradas[0][3]["tipo"] == m.DOCUMENTO
     assert registradas[0][3]["nome_arquivo"] == "relatorio.pdf"
     assert registradas[0][3]["arquivo"][1] is True
+
+
+def test_presenca_respondida_pelo_endereco_lid_chega_a_conversa(amb):
+    """Assinada pelo telefone, a pessoa responde com o endereco LID: a
+    resposta tem de chegar a conversa aberta (status no titulo) e a
+    verificacao de contatos online."""
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    p = amb.p
+    ana = "5551955550001@s.whatsapp.net"
+    p.observar_presenca(ana)
+    for _ in range(100):
+        if getattr(amb.c, "assinadas", None):
+            break
+        threading.Event().wait(0.02)
+    p._ao_presenca(amb.c, types.SimpleNamespace(
+        From=jid("lidana", "lid"), Unavailable=False, LastSeen=0))
+    e = esperar(amb.fila, ev.Presenca)
+    assert (e.conversa_id, e.estado) == (ana, "online")
+    assert p._presencas_sem_par == 0

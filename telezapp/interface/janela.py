@@ -2354,6 +2354,8 @@ class Janela(wx.Frame):
     def _ev_presenca(self, e):
         if e.estado in ("online", "offline"):
             self._registrar_online(e)
+            self.online.lembrar((e.conta_id, e.conversa_id), e,
+                                time.monotonic())
         if (e.conta_id, e.conversa_id) != self.atual or \
                 not self.cfg.get("status_no_titulo"):
             return
@@ -8101,8 +8103,13 @@ class Janela(wx.Frame):
         self.caixa.SetValue(self.rascunhos.get(conv.chave, ""))
         self._escrita_liberada = not conv.somente_leitura
         self._mostrar_conversa(True, self._escrita_liberada)
-        self._atualizar_titulo()
         self.presenca = self.digitando = None
+        if self.cfg.get("status_no_titulo"):
+            # a verificacao de contatos online ja pode ter assinado esta
+            # pessoa: o servidor nao responde de novo, entao o titulo parte
+            # do ultimo estado conhecido e muda quando chegar novidade
+            self.presenca = self.online.ultimo(conv.chave, time.monotonic())
+        self._atualizar_titulo()
         p = self.contas.provedor(conv.conta_id)
         if p is not None:
             if self.cfg.get("status_no_titulo"):
