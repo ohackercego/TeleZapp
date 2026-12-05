@@ -85,6 +85,19 @@ def test_registro_guarda_estado_e_devolve_o_anterior():
     assert r.online() == {("d", "x")} and r.estado(("c", "b")) is None
 
 
+def test_registro_lembra_a_ultima_resposta_para_o_titulo_da_janela():
+    """Com a conta ja disponivel, o servidor nao repete a resposta ao abrir a
+    conversa: o titulo parte do que a verificacao de contatos online viu."""
+    r = online.Registro()
+    chave = ("c", "a")
+    assert r.ultimo(chave, 100.0) is None
+    r.lembrar(chave, "resposta", 100.0)
+    assert r.ultimo(chave, 160.0) == "resposta"
+    assert r.ultimo(chave, 100.0 + online.VALIDADE_ULTIMA_S + 1) is None
+    r.esquecer_conta("c")
+    assert r.ultimo(chave, 101.0) is None
+
+
 def test_quando_avisar_ficou_online():
     avisar = online.deve_avisar
     assert avisar("todas", "offline", False, False)

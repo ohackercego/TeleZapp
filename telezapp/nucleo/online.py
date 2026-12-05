@@ -111,11 +111,15 @@ def nome_do_contato(nome, grupo=""):
     return "%s (do grupo %s)" % (nome, grupo) if grupo else nome
 
 
+VALIDADE_ULTIMA_S = 1800     # por quanto tempo a resposta guardada vale
+
+
 class Registro:
     """Quem esta online e quem nao esta, por (conta, conversa)."""
 
     def __init__(self):
         self._estados = {}       # chave -> ("online" | "offline", quando)
+        self._ultimas = {}       # chave -> (ev.Presenca, instante)
 
     def mudar(self, chave, estado, quando=0.0):
         """Anota o estado. Devolve o anterior ("online", "offline" ou None se
@@ -128,15 +132,32 @@ class Registro:
         item = self._estados.get(chave)
         return item[0] if item else None
 
+    def lembrar(self, chave, evento, agora):
+        """Guarda a ultima resposta de presenca inteira da pessoa: o servidor
+        so responde de novo quando algo muda, e com a conta ja disponivel
+        (verificacao de contatos online) abrir a conversa nao traria
+        resposta nenhuma para o titulo da janela."""
+        self._ultimas[chave] = (evento, agora)
+
+    def ultimo(self, chave, agora, validade_s=VALIDADE_ULTIMA_S):
+        """A ultima resposta guardada, se ainda recente; senao None."""
+        item = self._ultimas.get(chave)
+        if item is None or agora - item[1] > validade_s:
+            return None
+        return item[0]
+
     def online(self):
         return {k for k, (e, _) in self._estados.items() if e == "online"}
 
     def esquecer_conta(self, conta_id):
         for k in [k for k in self._estados if k[0] == conta_id]:
             del self._estados[k]
+        for k in [k for k in self._ultimas if k[0] == conta_id]:
+            del self._ultimas[k]
 
     def limpar(self):
         self._estados.clear()
+        self._ultimas.clear()
 
 
 def deve_avisar(modo, anterior, varrendo, aberta):

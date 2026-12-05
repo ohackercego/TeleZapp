@@ -7,6 +7,10 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## 2026.12.5.1
+
+- **Status de presença no título com Contatos online** (relato de 05/12, logs: 100% das respostas de presença chegavam como "endereço não reconhecido"): o servidor responde pelo endereço LID e a assinatura era só pelo telefone, então a resposta não casava com a conversa. `_formas_da_pessoa` registra telefone e LID em `_observadas`/`_varridas`; as primeiras 3 respostas sem par vão ao log. Segunda causa (log local do Fábio: varreduras repetidas com a conta já disponível voltavam com 0 respostas): o servidor só responde de novo quando algo muda, então ao abrir a conversa de uma pessoa já assinada pela verificação o título ficava sem status. `online.Registro.lembrar/ultimo` guarda a última resposta de cada pessoa (validade de 30 min, limpa ao desconectar) e `Janela` parte dela ao abrir a conversa; novidades chegam como antes. Sem alterar a disponibilidade da conta (o celular não passa a tocar). Sem custo de tamanho; uma resposta em memória por pessoa verificada.
+
 ## 2026.12.5.0
 
 - **Filtrar por participante** (menu da mensagem, em grupos): `Janela._filtro_autor` faz `_mensagens_atuais` deixar só as mensagens da pessoa (por `remetente` e `formas_do_endereco`, como o silenciar); Esc (`_limpar_filtro_autor`) ou "Mostrar todas as mensagens" desfaz; abrir outra conversa zera. Vale para as mensagens já em memória. Sem custo de tamanho ou consumo.
