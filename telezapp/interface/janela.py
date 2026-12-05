@@ -80,6 +80,7 @@ from telezapp.nucleo import atualizador
 from telezapp.nucleo import inicializacao
 from telezapp.nucleo import modulos
 from telezapp.nucleo import atalhos as nucleo_atalhos
+from telezapp.nucleo import treinamento
 from telezapp.nucleo import mencoes as nucleo_mencoes
 from telezapp.nucleo import aparencia
 from telezapp.nucleo.ia import catalogo as cat_ia
@@ -694,7 +695,8 @@ class Janela(wx.Frame):
         self.trancadas_liberadas = False   # codigo secreto digitado agora
         self._atividade = time.monotonic()   # ultima tecla apertada
         self._vigia_trancadas = False       # o relogio das trancadas roda
-        self._tipos_atuais = m.tipos_visiveis(False)
+        self._tipos_atuais = m.tipos_visiveis(
+            False, bool(cfg.get("online_lista")))
         self._buscando = False        # evita tratar a limpeza do campo
         self.filtro_tipo = self._filtro_tipo_salvo(cfg)
         self.filtro_conta = cfg.get("filtro_conta") or m.CONTA_TODAS
@@ -737,6 +739,7 @@ class Janela(wx.Frame):
         self.marcador_n = 0           # nao lidas ao abrir a conversa
         self.marcador_id = None       # id da 1a nao lida (quando conhecido)
         self._formas_cache = {}       # (conta, remetente) -> enderecos dele
+        self._filtro_autor = None     # {"nome", "formas", "minha"}: so as dele
         self.esperando_servidor = False
         self.selecao_automatica = True
         self._itens_msgs = []         # texto de cada item da lista
@@ -854,6 +857,7 @@ class Janela(wx.Frame):
         self._versao_pendente = None    # achada em segundo plano: mostra na volta
         # atalhos que valem em qualquer programa (RegisterHotKey), cada um
         # com o seu id: funcao -> id
+        self._treinando = False       # modo de treinamento do teclado
         self._ids_globais = {
             chave: (wx.NewIdRef().GetId() if hasattr(wx, "NewIdRef")
                     else 9001 + n)
@@ -1187,6 +1191,7 @@ class Janela(wx.Frame):
         m_aj = wx.Menu()
         item(m_aj, "guia", "&Guia de uso\tF1")
         item(m_aj, "ajuda", "&Teclas de atalho\tShift+F1")
+        item(m_aj, "treinamento", "T&reinamento do teclado\tCtrl+F1")
         item(m_aj, "novidades", "&Novidades desta versão")
         item(m_aj, "pagina_projeto", "&Página do projeto na internet")
         item(m_aj, "colaborar", "Colaborar &financeiramente...")
@@ -1367,6 +1372,7 @@ class Janela(wx.Frame):
             "dep_msg": lambda e: self._depurar_mensagem(),
             "dep_conv": lambda e: self._depurar_conversa(),
             "ajuda": lambda e: self._teclas_de_atalho(),
+            "treinamento": lambda e: self._treinamento_do_teclado(),
             "anexar": lambda e: self._anexar_arquivo(),
             "gravar_mic": lambda e: self._gravar_rapido(MICROFONE),
             "gravar_som": lambda e: self._gravar_rapido(SOM_INTERNO),
@@ -1521,6 +1527,63 @@ class Janela(wx.Frame):
         else:
             wx.CallAfter(self._executar_item_do_menu, chave)
 
+    def _treinamento_do_teclado(self):
+        """Control F1: liga ou desliga o treinamento. Ligado, cada tecla
+        apertada so diz o que faz (nada e executado); Control F1 ou Esc
+        sai. A tabela de atalhos fica vazia enquanto isso, para o Windows
+        nao executar a funcao antes de a janela ouvir a tecla."""
+        self._treinando = not self._treinando
+        if hasattr(wx, "AcceleratorTable"):
+            if self._treinando:
+                self.SetAcceleratorTable(wx.AcceleratorTable())
+            else:
+                self._tabela_em_uso = None
+                self._ajustar_tabela_de_atalhos()
+        if self._treinando:
+            self.fala.falar(
+                "Treinamento do teclado ligado. Aperte uma combinação de "
+                "teclas para ouvir o que ela faz; nada será executado. "
+                "Control F1 ou Esc sai.", interromper=True)
+        else:
+            self.fala.falar("Treinamento do teclado desligado.",
+                            interromper=True)
+
+    def _tecla_do_treinamento(self, evt):
+        """Uma tecla com o treinamento ligado: fala o que ela faz e nao
+        deixa a janela agir. Control F1 e Esc saem."""
+        canon = ui_teclas.combinacao_do_evento(evt)
+        if canon and canon in ("Esc", "Ctrl+F1",
+                               self.atalhos.efetivo("treinamento")):
+            self._treinamento_do_teclado()
+            return
+        if canon is None:
+            k = evt.GetKeyCode()
+            if k == getattr(wx, "WXK_WINDOWS_MENU", None):
+                texto = "Tecla Aplicativos: Abre o menu de contexto do item " \
+                    "em foco"
+            elif evt.GetUnicodeKey() > 32 and not (
+                    evt.ControlDown() or evt.AltDown()):
+                texto = "Escreve %s no campo de texto em foco" % chr(
+                    evt.GetUnicodeKey())
+            else:
+                return              # so um modificador, ou tecla desconhecida
+            self.fala.falar(texto, interromper=True)
+            return
+        foco = self.FindFocus()
+        contexto = (treinamento.CONVERSAS if foco is self.lista_conv else
+                    treinamento.MENSAGENS if foco is self.lista_msgs else
+                    treinamento.CAIXA if foco is self.caixa else
+                    treinamento.OUTRO)
+        texto, chave = treinamento.descricao(
+            canon, self.atalhos, contexto,
+            enter_envia=bool(self.cfg.get("enter_envia")),
+            editavel=self._foco_editavel())
+        it = self.itens.get(chave) if chave else None
+        if it is not None and not it.IsEnabled():
+            texto += " (não está disponível agora)"
+        self.fala.falar("%s: %s" % (nucleo_atalhos.texto_falado(canon),
+                                    texto), interromper=True)
+
     def _executar_item_do_menu(self, chave):
         """Faz o que o item de menu faz, como se tivesse sido escolhido."""
         it = self.itens.get(chave)
@@ -1584,7 +1647,7 @@ class Janela(wx.Frame):
         if evt is not None:
             evt.Skip()
         if not hasattr(wx, "AcceleratorTable") or \
-                not hasattr(self, "_tabela_toda"):
+                not hasattr(self, "_tabela_toda") or self._treinando:
             return
         editando = self._foco_editavel()
         if self._tabela_em_uso == editando:
@@ -2175,7 +2238,7 @@ class Janela(wx.Frame):
         salvos = p.contatos_salvos_ids() if origem == "salvos" else ()
         ids = online_nucleo.escolher_conversas(conversas, origem,
                                                quantidade, salvos,
-                                               self._trancadas_visiveis())
+                                               self._trancadas_no_online())
         self._online_varrendo[conta_id] = True
         self._online_feitas[conta_id] = 0
         if falar:
@@ -3511,13 +3574,60 @@ class Janela(wx.Frame):
         return self.trancadas_liberadas or \
             not self.cfg.get("trancadas_exigir_codigo")
 
+    def _trancadas_no_online(self):
+        """As pessoas das conversas trancadas entram em Contatos online:
+        com as trancadas a vista ou com a opcao que as inclui."""
+        return self._trancadas_visiveis() or \
+            bool(self.cfg.get("online_trancadas"))
+
+    def _pedir_codigo_trancadas(self):
+        dlg = wx.PasswordEntryDialog(
+            self, "Esta conversa é trancada. Digite o código secreto das "
+            "conversas trancadas:", "Conversa trancada")
+        try:
+            if dlg.ShowModal() != wx.ID_OK:
+                return None
+            return dlg.GetValue().strip()
+        finally:
+            dlg.Destroy()
+
+    def _liberar_para_conversa(self, conv):
+        """Conversa trancada, ainda escondida (so apareceu em Contatos
+        online): pede o codigo. Certo, as trancadas ficam liberadas como se
+        o codigo tivesse sido digitado na busca, sem trocar de tipo.
+        Devolve se pode seguir."""
+        if conv is None or not conv.trancada \
+                or not self.cfg.get("trancadas_exigir_codigo") \
+                or self.trancadas_liberadas:
+            return True
+        dados = self.cfg.get("codigo_trancadas")
+        if not dados:
+            self.fala.falar("Esta conversa é trancada e não há código "
+                            "secreto definido. Defina um em Configurações, "
+                            "Privacidade.", interromper=True)
+            return False
+        texto = self._pedir_codigo_trancadas()
+        if texto is None:
+            return False
+        if not (codigo_secreto.pode_ser_codigo(texto)
+                and codigo_secreto.confere(texto, dados)):
+            self.fala.falar("Código incorreto.", interromper=True)
+            return False
+        self.trancadas_liberadas = True
+        self._atividade = time.monotonic()
+        self._iniciar_vigia_trancadas()
+        self._montar_tipos()
+        self.cx_tipo.SetSelection(self._indice_tipo())
+        return True
+
     def _indice_tipo(self):
         return [v for v, _ in self._tipos_atuais].index(self.filtro_tipo)
 
     def _montar_tipos(self):
         """Refaz a caixa de tipos: Trancadas so entra no fim quando
         liberada (codigo digitado) ou quando a opcao permite."""
-        tipos = m.tipos_visiveis(self._trancadas_visiveis())
+        tipos = m.tipos_visiveis(self._trancadas_visiveis(),
+                                 bool(self.cfg.get("online_lista")))
         if tipos == self._tipos_atuais:
             return
         self._tipos_atuais = tipos
@@ -4433,7 +4543,7 @@ class Janela(wx.Frame):
             threading.Thread(
                 target=self._limpar_no_celular,
                 args=(self.contas.provedor(conv.conta_id), conv, ultima,
-                     para_todos),
+                     para_todos, manter_favoritas),
                 daemon=True, name="limpar-no-celular").start()
         texto = "Conversa limpa: %d mensagens apagadas" % feitos
         if liberados:
@@ -4532,15 +4642,19 @@ class Janela(wx.Frame):
                 threading.Thread(
                     target=self._limpar_no_celular,
                     args=(self.contas.provedor(c.conta_id), c, ultima,
-                         para_todos),
+                         para_todos, manter_favoritas),
                     daemon=True, name="limpar-no-celular").start()
         self.fala.falar("%s limpadas: %d mensagens apagadas%s." % (
             self._plural(len(selecoes), "conversa", "conversas"), total,
             ", também %s" % onde if no_celular else ""), interromper=True)
 
-    def _limpar_no_celular(self, prov, conv, ultima, para_todos=False):
-        ok = prov.limpar_conversa(conv.id, ultima,
-                                  **self._kw_para_todos(prov, para_todos))
+    def _limpar_no_celular(self, prov, conv, ultima, para_todos=False,
+                           manter_favoritas=False):
+        kw = self._kw_para_todos(prov, para_todos)
+        if manter_favoritas and getattr(prov, "LIMPA_MANTENDO_FAVORITAS",
+                                        False):
+            kw["manter_favoritas"] = True
+        ok = prov.limpar_conversa(conv.id, ultima, **kw)
         onde = self._onde_tambem([conv])
         if para_todos:
             onde += " para quem mais está na conversa"
@@ -5300,7 +5414,7 @@ class Janela(wx.Frame):
                                         self.busca, favoritas)
         if not m.passa_filtro(c, self.filtro_tipo, self.filtro_conta,
                               self.busca, favoritas, self._online_set,
-                              self._trancadas_visiveis()):
+                              self._trancadas_no_online()):
             return False
         if self.filtro_pasta and c.conta_id == self._conta_pasta:
             return pastas_nucleo.passa(c.id, self.filtro_pasta,
@@ -5439,7 +5553,9 @@ class Janela(wx.Frame):
                             "a caixa Filtro.", interromper=True)
             return
         if valor not in dict(self._tipos_atuais):
-            self.fala.falar("As conversas trancadas estão escondidas.",
+            self.fala.falar("Contatos online está desligado em Configurações."
+                            if valor == "online" else
+                            "As conversas trancadas estão escondidas.",
                             interromper=True)
             return
         self._limpar_busca()
@@ -7644,6 +7760,9 @@ class Janela(wx.Frame):
         """Enter e Esc tratados na janela: o ListBox nao entrega o Enter."""
         self._atividade = time.monotonic()
         try:
+            if self._treinando:
+                self._tecla_do_treinamento(evt)
+                return              # nao passa adiante: nada e executado
             k = evt.GetKeyCode()
             foco = self.FindFocus()
             sem_mod = not (evt.AltDown() or evt.ControlDown()
@@ -7686,6 +7805,7 @@ class Janela(wx.Frame):
                         foco in self._botoes_de_contexto():
                     # nos botoes depois da lista, o mesmo que na lista
                     if not self._cancelar_download() and \
+                            not self._limpar_filtro_autor() and \
                             not self._voltar_da_respondida():
                         self._esc_da_conversa()
                     return
@@ -7939,9 +8059,10 @@ class Janela(wx.Frame):
 
     def _abrir_conversa(self, conv):
         conv = self._escolher_topico(conv)
-        if conv is None:
+        if conv is None or not self._liberar_para_conversa(conv):
             return
         self._busca_global_volta = None
+        self._filtro_autor = None
         self.atual = conv.chave
         self.reacoes_novas.pop(conv.chave, None)
         self.quem_reagiu.pop(conv.chave, None)
@@ -8221,12 +8342,67 @@ class Janela(wx.Frame):
     def _mensagens_atuais(self):
         """As mensagens que a lista mostra: sem as de quem foi silenciado."""
         msgs = self.cache.get(self.atual, []) if self.atual else []
-        if not msgs or (self.cfg.get("mostrar_avisos_de_membros") and
-                        not silenciados.do_grupo(
-                            self.cfg.get("participantes_silenciados"),
-                            *self.atual)):
-            return msgs
-        return [x for x in msgs if not self._escondida(x)]
+        if msgs and not (self.cfg.get("mostrar_avisos_de_membros") and
+                         not silenciados.do_grupo(
+                             self.cfg.get("participantes_silenciados"),
+                             *self.atual)):
+            msgs = [x for x in msgs if not self._escondida(x)]
+        if self._filtro_autor is not None:
+            msgs = [x for x in msgs if self._do_autor_filtrado(x)]
+        return msgs
+
+    def _do_autor_filtrado(self, x):
+        """A mensagem e da pessoa do filtro "so as mensagens de..."?"""
+        f = self._filtro_autor
+        if x.minha or f["minha"]:
+            return x.minha and f["minha"]
+        if not x.remetente:
+            return False
+        if x.remetente in f["formas"]:
+            return True
+        chave = (x.conta_id, x.remetente)
+        if chave not in self._formas_cache:
+            self._formas_cache[chave] = self._formas_do_remetente(
+                x.conta_id, x.remetente)
+        return bool(self._formas_cache[chave] & f["formas"])
+
+    def _pode_filtrar_autor(self, x):
+        conv = self.indice.get((x.conta_id, x.conversa_id))
+        return bool(conv and conv.tipo == "grupo" and
+                    (x.minha or x.remetente) and
+                    not x.id.startswith("local-"))
+
+    def _filtrar_por_autor(self, x=None):
+        """Menu da mensagem, Filtrar mensagens deste participante: a lista
+        passa a mostrar so as mensagens dele neste grupo (as ja carregadas).
+        Esc, ou Mostrar todas as mensagens, volta ao normal."""
+        x = x or self._mensagem_selecionada()
+        if x is None or not self._pode_filtrar_autor(x):
+            return
+        if x.minha:
+            nome, formas = "você", set()
+        else:
+            nome = x.autor or self._quem_enviou(x) or x.remetente
+            formas = self._formas_do_remetente(x.conta_id, x.remetente) |                 {x.remetente}
+        self._filtro_autor = {"nome": nome, "formas": formas,
+                              "minha": bool(x.minha)}
+        self._preencher_mensagens(x.id)
+        total = len(self._mensagens_atuais())
+        self.fala.falar("Só mensagens de %s: %s. Esc mostra todas." % (
+            nome, self._plural(total, "mensagem", "mensagens")),
+            interromper=True)
+
+    def _limpar_filtro_autor(self, falar=True):
+        """Tira o filtro por participante. False se nao havia."""
+        if self._filtro_autor is None:
+            return False
+        self._filtro_autor = None
+        if self.atual is not None:
+            antes = self._mensagem_selecionada()
+            self._preencher_mensagens(antes.id if antes is not None else None)
+            if falar:
+                self.fala.falar("Todas as mensagens.", interromper=True)
+        return True
 
     def _escondida(self, x):
         """De participante silenciado, ou aviso de membros que a pessoa nao
@@ -8404,6 +8580,7 @@ class Janela(wx.Frame):
         if visual:
             # o estado vai pequeno, fora do texto do balao
             itens_linha = [x for x in itens_linha if x != "estado"]
+        m.definir_limite_citacao(self.cfg.get("citacao_tamanho"))
         for x in msgs:
             if marcador is not None and x.id == marcador:
                 itens.append(m.texto_marcador(self.marcador_n))
@@ -12634,7 +12811,7 @@ class Janela(wx.Frame):
             if k != wx.NOT_FOUND and k != lista.GetSelection():
                 lista.SetSelection(k)
         conv = self._conversa_selecionada()
-        if conv is None:
+        if conv is None or not self._liberar_para_conversa(conv):
             return
         if self.modo_conv and self._marcadas_conv():
             self._menu_em_massa(lista, pos, self._opcoes_em_massa_conv())
@@ -12686,6 +12863,13 @@ class Janela(wx.Frame):
         if not sel.minha and sel.remetente:
             opcoes.append(("Salvar quem enviou como contato...",
                            self._salvar_autor))
+        if self._filtro_autor is not None:
+            opcoes.append(("Mostrar todas as mensagens",
+                           self._limpar_filtro_autor))
+        elif self._pode_filtrar_autor(sel):
+            opcoes.append(("Filtrar mensagens deste participante"
+                           if not sel.minha else "Filtrar minhas mensagens",
+                           self._filtrar_por_autor))
         if self._pode_silenciar(sel):
             opcoes.append(("Silenciar participante",
                            self._silenciar_participante))
@@ -14155,6 +14339,14 @@ class Janela(wx.Frame):
             self.cfg.set(chave, valor)
             self.trancadas_liberadas = False
             self._montar_tipos()
+            self._aplicar_filtros(falar=False)
+        elif chave == "online_lista":
+            self.cfg.set(chave, valor)
+            self._montar_tipos()
+            self._aplicar_filtros(falar=False)
+        elif chave == "online_trancadas":
+            self.cfg.set(chave, valor)
+            self._online_ultima.clear()      # refazer a verificacao
             self._aplicar_filtros(falar=False)
         elif chave == "privacidade_conta":
             self._aplicar_privacidade_conta(valor)

@@ -699,7 +699,15 @@ def _juntar(cont, resto):
     return cont + (" " if final in ".!?…" else ", ") + resto
 
 
-LIMITE_CITACAO = 80
+LIMITE_CITACAO = 150      # o padrao; a opcao "citacao_tamanho" muda
+CITACAO_TAMANHOS = (80, 150, 300, 600, 0)       # 0 = a mensagem inteira
+_limite_citacao = LIMITE_CITACAO
+
+
+def definir_limite_citacao(valor):
+    """Quantos caracteres da mensagem respondida entram na linha (0 = toda)."""
+    global _limite_citacao
+    _limite_citacao = valor if valor in CITACAO_TAMANHOS else LIMITE_CITACAO
 
 
 def anuncio_reproducao(msg, velocidade="", proximo=False,
@@ -757,10 +765,13 @@ def anuncio_sequencia(msg, velocidade="", proximo=True, tipo=True,
     return corpo
 
 
-def citacao(original, max_caracteres=LIMITE_CITACAO):
-    """Trecho curto de uma mensagem para mostrar numa resposta."""
+def citacao(original, max_caracteres=None):
+    """Trecho de uma mensagem para mostrar numa resposta (o tamanho vem da
+    opcao "Tamanho da mensagem citada")."""
+    if max_caracteres is None:
+        max_caracteres = _limite_citacao
     texto = " ".join(conteudo(original, com_estado=False).split())
-    if len(texto) > max_caracteres:
+    if max_caracteres and len(texto) > max_caracteres:
         texto = texto[:max_caracteres].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
     return texto
 
@@ -1051,9 +1062,12 @@ FILTROS_TIPO = (("todas", "Todas as conversas"),
 CONTA_TODAS = "todas"
 
 
-def tipos_visiveis(trancadas):
-    """FILTROS_TIPO; o tipo Trancadas so entra quando liberado."""
-    return tuple(t for t in FILTROS_TIPO if trancadas or t[0] != "trancadas")
+def tipos_visiveis(trancadas, online=True):
+    """FILTROS_TIPO; o tipo Trancadas so entra quando liberado e o tipo
+    Contatos online so quando a opcao o liga."""
+    return tuple(t for t in FILTROS_TIPO
+                 if (trancadas or t[0] != "trancadas")
+                 and (online or t[0] != "online"))
 
 
 def _sem_acento(texto):

@@ -82,6 +82,7 @@ EMBRULHOS = ("deviceSentMessage", "ephemeralMessage", "viewOnceMessage",
              "groupMentionedMessage", "spoilerMessage", "botInvokeMessage",
              "limitSharingMessage", "questionMessage", "questionReplyMessage",
              "botForwardedMessage", "groupStatusMessage",
+             "groupStatusMessageV2",
              # a enquete V4 vem dentro de um envelope
              "pollCreationMessageV4",
              # figurinha com audio embutido (25/11): o envelope guarda uma
@@ -2897,15 +2898,21 @@ class ProvedorWhatsApp(Provedor):
             return True
         return False
 
-    def limpar_conversa(self, conversa_id, ultima=None):
-        """Apaga as mensagens no celular, com as favoritas, e a conversa fica:
-        `clearChat`. Formato tirado do Baileys. True se o WhatsApp aceitou."""
-        ok = self._mudar_conversa_inteira(conversa_id, ultima, "clearChat")
+    LIMPA_MANTENDO_FAVORITAS = True
+
+    def limpar_conversa(self, conversa_id, ultima=None,
+                        manter_favoritas=False):
+        """Apaga as mensagens no celular e a conversa fica: `clearChat`.
+        Formato tirado do Baileys; com `manter_favoritas` o celular deixa as
+        favoritas. True se o WhatsApp aceitou."""
+        ok = self._mudar_conversa_inteira(conversa_id, ultima, "clearChat",
+                                          manter_favoritas)
         if ok:
             log.info("conversa limpa no celular a pedido do TeleZapp")
         return ok
 
-    def _mudar_conversa_inteira(self, conversa_id, ultima, indice):
+    def _mudar_conversa_inteira(self, conversa_id, ultima, indice,
+                                manter_favoritas=False):
         if self.cliente is None or not self._conectada or \
                 "@" not in (conversa_id or ""):
             return False
@@ -2933,8 +2940,10 @@ class ProvedorWhatsApp(Provedor):
                 faixa.messages.append(SyncActionMessage(
                     key=chave, timestamp=quando))
             if indice == "clearChat":
-                # o "1" apaga tambem as favoritas; o ultimo, as midias nao
-                pedido = ["clearChat", jid, "1", "0"]
+                # o "1" apaga tambem as favoritas ("0" as mantem); o ultimo,
+                # as midias nao
+                pedido = ["clearChat", jid, "0" if manter_favoritas else "1",
+                          "0"]
                 valor = SyncActionValue(clearChatAction=ClearChatAction(
                     messageRange=faixa))
             else:
@@ -5458,6 +5467,19 @@ class ProvedorWhatsApp(Provedor):
             self.barramento.publicar(ev.ProgressoPresenca(
                 self.conta.id, feitas, total, True))
             self._reavaliar_disponibilidade()
+            self._reassinar_conversa_aberta()
+
+    def _reassinar_conversa_aberta(self):
+        """A verificacao assina dezenas de pessoas; o servidor pode deixar de
+        mandar o "visto por ultimo" da conversa aberta. Assina de novo."""
+        cid = self._presenca_cid
+        if not cid or cid.endswith("@g.us") or self.cliente is None or \
+                not self._conectada:
+            return
+        try:
+            self.cliente.subscribe_presence(self._jid(cid))
+        except Exception as e:
+            log.warning("não consegui reassinar a presença: %r", e)
 
     def janela_em_uso(self, em_uso):
         """Com o aviso de "ficou online" ligado, a conta aparece online so

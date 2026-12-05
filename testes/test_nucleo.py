@@ -1380,3 +1380,22 @@ def test_ordenar_nova_mensagem_sem_conversa_vai_para_o_fim_em_ordem_alfabetica()
         "Ana", "Bia", "Caio", "Zeca"]
     assert [t[1] for t in nm.ordenar(itens, "recentes", datas.get)] == [
         "Bia", "Zeca", "Ana", "Caio"]
+
+
+def test_tamanho_da_mensagem_citada_vem_da_opcao():
+    from telezapp.nucleo import modelos as mm
+    msg = mm.Mensagem(id="1", conversa_id="c", conta_id="a", autor="Ana",
+                      texto=("palavra " * 100).strip())
+    try:
+        mm.definir_limite_citacao(80)
+        curto = mm.citacao(msg)
+        mm.definir_limite_citacao(300)
+        medio = mm.citacao(msg)
+        mm.definir_limite_citacao(0)
+        inteiro = mm.citacao(msg)
+        mm.definir_limite_citacao(7)          # invalido: volta ao padrao
+        assert mm.citacao(msg) == mm.citacao(msg, mm.LIMITE_CITACAO)
+    finally:
+        mm.definir_limite_citacao(mm.LIMITE_CITACAO)
+    assert len(curto) <= 81 < len(medio) <= 301 < len(inteiro)
+    assert inteiro == msg.texto and curto.endswith("…")

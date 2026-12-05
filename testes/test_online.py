@@ -112,7 +112,8 @@ def test_textos():
     assert online.texto_aviso("Ana") == "Ana ficou online."
     assert online.texto_progresso(25) == "Verificando: 25 por cento"
     assert online.origem_valida("x") == "conversas"
-    assert online.aviso_valido("x") == "todas"
+    assert online.aviso_valido("x") == "nao"       # desligado de fábrica
+    assert online.aviso_valido("todas") == "todas"
     assert online.quantidade_valida(7) == 50 and \
         online.quantidade_valida(0) == 0
 
@@ -341,3 +342,41 @@ def test_janela_em_uso_liga_o_acompanhamento_do_aviso(j, monkeypatch):
     j.cfg.set("online_avisar", "nao")
     j._online_janela(True)
     assert p.uso == []
+
+
+def test_verificacao_devolve_a_presenca_da_conversa_aberta():
+    """A verificacao de contatos online nao pode tirar o "visto por ultimo"
+    da conversa aberta: ao terminar, ela assina essa pessoa de novo."""
+    from telezapp.provedores.whatsapp import ProvedorWhatsApp
+
+    class Cliente:
+        def __init__(self):
+            self.assinadas = []
+
+        def subscribe_presence(self, jid):
+            self.assinadas.append(jid)
+
+    p = object.__new__(ProvedorWhatsApp)
+    p.cliente, p._conectada = Cliente(), True
+    p._jid = lambda cid: "jid:" + cid
+    p._presenca_cid = "5511999@s.whatsapp.net"
+    p._reassinar_conversa_aberta()
+    assert p.cliente.assinadas == ["jid:5511999@s.whatsapp.net"]
+    p._presenca_cid = "grupo@g.us"          # grupo nao tem presenca
+    p._reassinar_conversa_aberta()
+    p._presenca_cid = None
+    p._reassinar_conversa_aberta()
+    assert len(p.cliente.assinadas) == 1
+
+
+def test_tipo_online_so_aparece_com_a_opcao_ligada(j):
+    """Desligada (o padrao), a caixa e o atalho nem mostram o tipo."""
+    assert "online" not in dict(j._tipos_atuais)
+    ditas = _falas(j)
+    j._ir_para_tipo("online")
+    assert j.filtro_tipo != "online"
+    assert ditas[-1] == "Contatos online está desligado em Configurações."
+    j._aplicar_opcao("online_lista", True)
+    assert "online" in dict(j._tipos_atuais)
+    j._aplicar_opcao("online_lista", False)
+    assert "online" not in dict(j._tipos_atuais)
