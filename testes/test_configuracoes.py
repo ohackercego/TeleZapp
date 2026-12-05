@@ -257,7 +257,7 @@ def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
                                       "Confirmações", "Navegador interno"]
     assert {o.chave for o in mod.opcoes_do_grupo(
         "Interface", "Contatos online")} == {
-        "online_origem", "online_quantidade", "online_avisar",
+        "online_lista", "online_origem", "online_quantidade", "online_avisar",
         "online_avisar_saida"}
     falado = {o.chave for o in mod.opcoes_do_grupo("Interface",
                                                    "Conteúdo falado")}

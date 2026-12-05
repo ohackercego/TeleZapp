@@ -390,6 +390,22 @@ OPCOES = (
           "disponível enquanto a conversa está aberta (o celular pode "
           "deixar de tocar nesse tempo) e, como no próprio WhatsApp, quem "
           "esconde o seu status também não vê o dos outros."),
+    Opcao("citacao_tamanho", "Tamanho da mensagem citada ao responder",
+          "Mensagens", 150,
+          "Quantos caracteres da mensagem respondida aparecem na linha de "
+          "uma resposta (\"em resposta a Fulano: ...\"), na lista e nos "
+          "avisos falados. Textos maiores são cortados no fim de uma palavra "
+          "e terminam em reticências. \"Inteira\" mostra a mensagem toda, "
+          "o que deixa a leitura da resposta mais longa.",
+          escolhas=tuple((q, "Inteira" if q == 0 else "%d caracteres" % q)
+                         for q in (80, 150, 300, 600, 0))),
+    Opcao("online_lista", "Mostrar o tipo de conversa Contatos online",
+          "Interface", False,
+          "Mostra \"Contatos online\" na caixa e no menu de tipos de "
+          "conversa. Desmarcada, o tipo não aparece e o TeleZapp não faz a "
+          "verificação de quem está conectado. As opções abaixo só valem com "
+          "o tipo à mostra; o aviso de \"ficou online\" é independente.",
+          servico="whatsapp,telegram", grupo="Contatos online"),
     Opcao("online_origem", "Contatos online: quem verificar",
           "Interface", "conversas",
           "No tipo de conversa Contatos online, escolhe de quem o TeleZapp "
@@ -674,6 +690,16 @@ OPCOES = (
           "TeleZapp por este tempo, elas voltam a ficar escondidas e é "
           "preciso digitar o código de novo. 0 desliga.",
           numero=(0, 1440), grupo="Conversas trancadas"),
+    Opcao("online_trancadas",
+          "Mostrar em Contatos online as pessoas das conversas trancadas",
+          "Privacidade", False,
+          "No tipo Contatos online, inclui as pessoas cujas conversas você "
+          "trancou, mesmo com as trancadas escondidas. Para abrir a "
+          "conversa ou usar o menu dela, o TeleZapp pede o código secreto. "
+          "Desmarcada, essas pessoas só aparecem em Contatos online depois "
+          "que você digita o código. Só vale com o tipo Contatos online à "
+          "mostra (Interface).",
+          servico="whatsapp,telegram", grupo="Conversas trancadas"),
     Opcao("temporarias_apagar_aqui",
           "Apagar daqui as mensagens temporárias quando o prazo acabar",
           "Privacidade", True,

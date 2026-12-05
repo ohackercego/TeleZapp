@@ -2980,7 +2980,7 @@ def _nomes(j):
 
 
 def _tipo(j, valor):
-    j.cx_tipo.SetSelection([v for v, _ in m.FILTROS_TIPO].index(valor))
+    j.cx_tipo.SetSelection([v for v, _ in j._tipos_atuais].index(valor))
     j._ao_filtro_tipo()
 
 
@@ -11799,3 +11799,106 @@ def test_encaminhar_sem_a_opcao_reenvia_sem_rotulo(j):
     p = _ProvedorQueEncaminha("t1")
     j._enviar_um_item(p, "60", enc.Item("texto", "oi", origem=("t1", "50", "7")))
     assert p.feitos == [("texto", "60", "oi", False)]
+
+
+class TeclaTreino(Tecla):
+    def __init__(self, codigo, ctrl=False, shift=False):
+        super().__init__(codigo, shift=shift, ctrl=ctrl)
+
+    def GetUnicodeKey(self):
+        return self.codigo if 32 < self.codigo < 127 else 0
+
+
+def test_treinamento_do_teclado_fala_e_nao_executa(j):
+    ditas = []
+    j.fala.falar = lambda t, interromper=False: ditas.append(t)
+    j.lista_conv.SetSelection(0)
+    j._treinamento_do_teclado()                   # Control F1 (pelo menu)
+    assert j._treinando and "ligado" in ditas[-1]
+    # Enter na lista de conversas diz o que faria, mas nao abre a conversa
+    j._char_hook(TeclaTreino(wx_falso.WXK_RETURN))
+    assert ditas[-1] == "Enter: Abre a conversa selecionada"
+    assert j.atual is None
+    # so um modificador nao fala
+    antes = len(ditas)
+    j._char_hook(TeclaTreino(-5))
+    assert len(ditas) == antes
+    # Control F1 sai; depois disso o Enter volta a abrir a conversa
+    j._char_hook(TeclaTreino(wx_falso.WXK_F1, ctrl=True))
+    assert not j._treinando and "desligado" in ditas[-1]
+    j._char_hook(TeclaTreino(wx_falso.WXK_RETURN))
+    assert j.atual is not None
+
+
+def test_esc_sai_do_treinamento(j):
+    ditas = []
+    j.fala.falar = lambda t, interromper=False: ditas.append(t)
+    j._treinamento_do_teclado()
+    j._char_hook(TeclaTreino(wx_falso.WXK_ESCAPE))
+    assert not j._treinando and "desligado" in ditas[-1]
+
+
+def test_online_mostra_trancadas_so_com_a_opcao_e_pede_o_codigo(j):
+    _com_trancada(j)
+    j.cfg.set("online_lista", True)
+    j._montar_tipos()
+    j.online.mudar(("t1", "50"), "online")
+    j._online_set = frozenset(j.online.online())
+    _tipo(j, "online")
+    assert "Segredo" not in _nomes(j)            # trancada escondida
+    j._aplicar_opcao("online_trancadas", True)
+    assert _nomes(j) == ["Segredo"]
+    assert not j.trancadas_liberadas
+    # abrir pede o codigo: errado ou cancelado, nao abre
+    ditas = []
+    j.fala.falar = lambda t, interromper=False: ditas.append(t)
+    conv_ = j.indice[("t1", "50")]
+    for resposta in (None, "1111"):
+        j._pedir_codigo_trancadas = lambda r=resposta: r
+        j._abrir_conversa(conv_)
+        assert j.atual != ("t1", "50") and not j.trancadas_liberadas
+    assert ditas[-1] == "Código incorreto."
+    # codigo certo: libera sem trocar de tipo
+    j._pedir_codigo_trancadas = lambda: "2468"
+    assert j._liberar_para_conversa(conv_)
+    assert j.trancadas_liberadas and j.filtro_tipo == "online"
+    # liberada, nao pergunta de novo
+    j._pedir_codigo_trancadas = lambda: 1 / 0
+    assert j._liberar_para_conversa(conv_)
+
+
+def test_filtrar_por_participante_mostra_so_as_dele_e_esc_volta(j):
+    ana, bia = _grupo_com_silenciado(j)
+    ditas = []
+    j.fala.falar = lambda t, interromper=False: ditas.append(t)
+    assert j._pode_filtrar_autor(ana)
+    j._filtrar_por_autor(ana)
+    assert [x.id for x in j._mensagens_atuais()] == ["6"]
+    assert "Só mensagens de Ana" in ditas[-1]
+    assert any("da Ana" in t for t in j._itens_msgs)
+    assert not any("da Bia" in t for t in j._itens_msgs)
+    # outro endereco da mesma pessoa tambem entra
+    j.contas.p.formas_do_endereco = lambda i: {i, "ana@lid", "55@s.net"}
+    outra = msg("8", "de novo", conversa="20")
+    outra.remetente = "55@s.net"
+    j._formas_cache.clear()
+    assert j._do_autor_filtrado(outra)
+    # Esc/Mostrar todas tira o filtro
+    assert j._limpar_filtro_autor() is True
+    assert j._limpar_filtro_autor() is False
+    assert {"6", "7"} <= {x.id for x in j._mensagens_atuais()}
+
+
+def test_filtro_de_participante_cai_ao_fechar_a_conversa(j):
+    ana, _ = _grupo_com_silenciado(j)
+    j._filtrar_por_autor(ana)
+    j._fechar_conversa()
+    j._abrir_conversa(j.indice[("t1", "20")])
+    assert j._filtro_autor is None
+
+
+def test_filtrar_so_em_grupo(j):
+    _abrir_com_caixa(j)
+    x = msg("9", "oi", conversa="20")
+    x.remetente = "ana@lid"
+    assert not j._pode_filtrar_autor(x)

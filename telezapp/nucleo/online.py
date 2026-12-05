@@ -25,7 +25,7 @@ AVISOS = (
     ("aberta", "Só da conversa aberta"),
     ("todas", "De todas as pessoas verificadas"),
 )
-AVISO_PADRAO = "todas"
+AVISO_PADRAO = "nao"
 
 # o aviso de "ficou online" acompanha so as pessoas mais recentes
 LIMITE_DO_AVISO = 40
