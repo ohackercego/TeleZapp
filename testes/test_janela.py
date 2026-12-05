@@ -5759,7 +5759,9 @@ def test_atalhos_globais_de_atender_e_recusar_a_chamada(j, monkeypatch):
         ids["recusar_global"]: (wx_falso.MOD_CONTROL | wx_falso.MOD_ALT,
                                 ord("R"))}
     feito, ditas = [], []
-    monkeypatch.setattr(j, "_atender_chamada", lambda: feito.append("a"))
+    monkeypatch.setattr(j, "_atender_chamada",
+                        lambda gravar=False: feito.append("g" if gravar
+                                                          else "a"))
     monkeypatch.setattr(j, "_desligar_chamada", lambda: feito.append("r"))
     j.fala.falar = lambda t, interromper=False: ditas.append(t)
 
@@ -5785,6 +5787,34 @@ def test_atalhos_globais_de_atender_e_recusar_a_chamada(j, monkeypatch):
     j._ao_atalho_global(Evt(ids["recusar_global"]))
     assert feito == ["a", "r", "r"]
     assert ditas[-1] == "Nenhuma chamada em andamento."
+
+
+def test_atalho_global_de_atender_e_gravar(j, monkeypatch):
+    from telezapp.nucleo import chamadas as ch
+    registros = {}
+    j.RegisterHotKey = lambda id_, mods, tecla: registros.update(
+        {id_: (mods, tecla)}) or True
+    j.UnregisterHotKey = lambda id_: None
+    assert j.atalhos.efetivo("atender_gravar_global") == ""
+    j._aplicar_opcao("atalhos", {"atender_gravar_global": "Ctrl+Alt+G"})
+    ids = j._ids_globais
+    assert registros == {ids["atender_gravar_global"]: (
+        wx_falso.MOD_CONTROL | wx_falso.MOD_ALT, ord("G"))}
+    feito, ditas = [], []
+    monkeypatch.setattr(j, "_atender_chamada",
+                        lambda gravar=False: feito.append(gravar))
+    j.fala.falar = lambda t, interromper=False: ditas.append(t)
+
+    class Evt:
+        def GetId(self):
+            return ids["atender_gravar_global"]
+    j.chamada = None
+    j._ao_atalho_global(Evt())
+    assert feito == [] and ditas[-1] == "Nenhuma chamada tocando."
+    j.chamada = ch.Chamada("t1", "10", "Ana", entrante=True,
+                           estado=ch.TOCANDO)
+    j._ao_atalho_global(Evt())
+    assert feito == [True]
 
 
 def test_menu_midias_agrupa_as_escolhas_e_o_atalho_fala_portugues(j):

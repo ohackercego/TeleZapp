@@ -17,6 +17,7 @@ import urllib.request
 
 from telezapp import SITE, VERSAO
 from telezapp.nucleo import instalacao
+from telezapp.nucleo import pacote_de_modulos as pm
 from telezapp.nucleo.atualizacao import abrir_url
 
 log = logging.getLogger("telezapp.copia_oficial")
@@ -111,6 +112,12 @@ def diferencas(pasta, lista):
     """Os arquivos que faltam, mudaram ou sobram (so os que rodariam codigo)."""
     achadas = []
     esperados = {r: h for r, h in lista.items() if r != NOME_DO_INSTALADOR}
+    # modulo que a pessoa tirou na instalacao nao faz falta na pasta
+    lista_de_modulos = pm.ler_lista(pasta)
+    if lista_de_modulos is not None:
+        for r in pm.arquivos_a_pular(pm.ler_manifesto(pasta),
+                                     lista_de_modulos):
+            esperados.pop(r, None)
     for r, h in esperados.items():
         caminho = os.path.join(pasta, r)
         if not os.path.isfile(caminho) or hash_do_arquivo(caminho) != h:

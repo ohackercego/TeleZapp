@@ -155,7 +155,9 @@ for _modulos, _chaves in (
         (_CH_WA, ("avisar_chamadas_whatsapp", "chamada_grupo_whatsapp",
                   "chamada_grupo_video_whatsapp",
                   "chamada_em_andamento_whatsapp",
-                  "chamada_adicionar_whatsapp", "chamada_por_link_whatsapp")),
+                  "chamada_adicionar_whatsapp", "chamada_por_link_whatsapp",
+                  "chamada_gravar_canais", "chamada_gravar_formato",
+                  "chamada_gravar_pasta", "chamada_gravar_bipes")),
         (_CH_TG, ("chat_de_voz_telegram", "chat_de_voz_avisar_inicio",
                   "chat_de_voz_iniciar", "chat_de_voz_video"))):
     for _c in _chaves:

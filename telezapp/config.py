@@ -21,6 +21,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from telezapp import NOME, VERSAO
+from telezapp.nucleo import online
 
 log = logging.getLogger("telezapp")
 
@@ -389,6 +390,52 @@ OPCOES = (
           "disponível enquanto a conversa está aberta (o celular pode "
           "deixar de tocar nesse tempo) e, como no próprio WhatsApp, quem "
           "esconde o seu status também não vê o dos outros."),
+    Opcao("online_origem", "Contatos online: quem verificar",
+          "Interface", "conversas",
+          "No tipo de conversa Contatos online, escolhe de quem o TeleZapp "
+          "pergunta ao WhatsApp e ao Telegram se está conectado. \"Pessoas "
+          "com quem tenho "
+          "conversa iniciada\" olha as suas conversas individuais; \"Só os "
+          "meus contatos salvos\" tira delas as pessoas que não estão na "
+          "sua agenda; \"Só as pessoas dos meus grupos\" olha quem participa "
+          "dos seus grupos (a linha diz de qual grupo, e Enter abre uma "
+          "conversa nova com a pessoa); \"Tudo\" junta os dois. As pessoas "
+          "dos grupos só valem no WhatsApp. O WhatsApp só informa a conexão "
+          "de quem não a esconde, e só se você também aparecer online; o "
+          "Telegram, só de quem não esconde o \"visto por último\".",
+          escolhas=online.ORIGENS, servico="whatsapp,telegram",
+          grupo="Contatos online"),
+    Opcao("online_quantidade", "Contatos online: quantas pessoas verificar",
+          "Interface", online.QUANTIDADE_PADRAO,
+          "Quantas pessoas verificar, das mais recentes às mais antigas. "
+          "Mais pessoas deixa a lista mais completa e a verificação mais "
+          "lenta (cerca de 30 segundos para 200 pessoas). As conversas "
+          "fixadas são verificadas sempre e não contam neste número. Com "
+          "\"Todas\" a verificação pode levar vários minutos.",
+          escolhas=tuple((q, "Todas" if q == 0 else str(q))
+                         for q in online.QUANTIDADES),
+          servico="whatsapp,telegram",
+          grupo="Contatos online"),
+    Opcao("online_avisar", "Avisar quando alguém ficar online",
+          "Interface", online.AVISO_PADRAO,
+          "Fala \"Fulano ficou online\" quando uma pessoa se conecta. "
+          "\"Só da conversa aberta\" avisa apenas da pessoa com quem você "
+          "está conversando. \"De todas as pessoas verificadas\" acompanha as "
+          "40 pessoas mais recentes (e as fixadas) com o programa aberto: "
+          "para isso, no WhatsApp, a sua conta aparece online enquanto a "
+          "janela do TeleZapp está em uso, e 20 segundos depois de você sair "
+          "dela volta ao normal, para o celular tocar. Só chega se você "
+          "também aparecer online, e não vale para quem esconde a conexão.",
+          escolhas=online.AVISOS, servico="whatsapp,telegram",
+          grupo="Contatos online"),
+    Opcao("online_avisar_saida", "Avisar também quando alguém sair do online",
+          "Interface", False,
+          "Além de \"Fulano ficou online\", fala \"Fulano saiu do online\" "
+          "quando uma pessoa que estava online se desconecta. Vale para as "
+          "mesmas pessoas do aviso acima (a conversa aberta ou todas as "
+          "verificadas) e não fala nada se o aviso estiver em \"Não "
+          "avisar\".",
+          servico="whatsapp,telegram", grupo="Contatos online"),
     Opcao("avisar_chamadas_whatsapp", "Avisar chamadas recebidas",
           "Mídias", True,
           "Quando alguém liga pelo WhatsApp ou pelo Telegram, o TeleZapp "
@@ -1300,6 +1347,42 @@ OPCOES = (
           "intacta. Vale a partir da próxima chamada. A solução de verdade "
           "é do lado dela: um retorno sem a sua voz (mix-minus).",
           grupo="Chamadas de voz e vídeo"),
+    Opcao("chamada_gravar_canais", "Ao gravar uma chamada, salvar em", "Mídias",
+          "estereo",
+          "Estéreo grava a sua voz no canal esquerdo e a da outra pessoa no "
+          "direito: serve para separar as vozes depois. Mono junta as duas "
+          "vozes e o arquivo fica menor. Vale para a próxima gravação. A "
+          "gravação de chamada fica no botão Gravar a chamada, na janela da "
+          "chamada, no menu Chamadas, ou em Atender e gravar e Ligar e "
+          "gravar. Avise sempre a outra pessoa que está gravando: as leis "
+          "sobre gravar conversas mudam de país para país.",
+          (("estereo", "Estéreo: você à esquerda e a outra pessoa à direita"),
+           ("mono", "Mono: as duas vozes juntas")),
+          grupo="Gravar chamadas", servico="whatsapp"),
+    Opcao("chamada_gravar_formato", "Formato da gravação da chamada", "Mídias",
+          "m4a",
+          "M4A é compacto: uma hora de chamada fica em torno de 20 a 30 MB. "
+          "WAV não tem compressão e é cerca de 10 vezes maior (uma hora em "
+          "mono passa de 100 MB), mas abre em qualquer editor de áudio. Vale "
+          "para a próxima gravação.",
+          (("m4a", "M4A (compacto)"), ("wav", "WAV (sem compressão)")),
+          grupo="Gravar chamadas", servico="whatsapp"),
+    Opcao("chamada_gravar_pasta", "Pasta das gravações de chamadas", "Mídias",
+          "",
+          "A pasta onde ficam as gravações das chamadas. Vazia, vale a "
+          "Pasta dos arquivos salvos (se houver uma) e, sem ela, a pasta "
+          "gravacoes_de_chamadas dentro dos dados do TeleZapp, que "
+          "desinstalar apaga junto com os dados.",
+          texto=True, pasta=True, grupo="Gravar chamadas",
+          servico="whatsapp"),
+    Opcao("chamada_gravar_bipes", "Tocar bipes ao começar e ao terminar de "
+          "gravar uma chamada", "Mídias", False,
+          "Marcada, três bipes que sobem tocam quando a gravação começa e "
+          "três que descem quando termina. Os bipes saem pelo som de avisos "
+          "do TeleZapp, que a outra pessoa não ouve, mas um alto-falante "
+          "pode ser captado pelo microfone. Desmarcada, só o leitor de tela "
+          "avisa. Os sons podem ser trocados em Configurações, Sons.",
+          grupo="Gravar chamadas", servico="whatsapp"),
     Opcao("midias_baixar", "Quando baixar as mídias", "Mídias", "demanda",
           "Sob demanda baixa só quando você abre a mídia. Automático baixa "
           "ao receber, até o limite escolhido.",
@@ -1403,6 +1486,14 @@ EVENTOS_SOM = (
      "em conversa arquivada, trancada ou silenciada, nem para a sua própria "
      "reação). A fala da reação continua sendo a opção Falar reações às "
      "minhas mensagens, em Interface, Conteúdo falado."),
+    ("chamada_gravando", "gravação de chamada iniciada",
+     "Tocado quando a gravação de uma chamada começa, se a opção de bipes "
+     "da gravação de chamadas estiver marcada. O som padrão são três bipes "
+     "que sobem."),
+    ("chamada_gravada", "gravação de chamada terminada",
+     "Tocado quando a gravação de uma chamada termina, se a opção de bipes "
+     "da gravação de chamadas estiver marcada. O som padrão são três bipes "
+     "que descem."),
     ("gravando", "gravação de voz iniciada",
      "Tocado quando começa a gravação de uma nota de voz ou do som do "
      "computador, pelo atalho ou pela janela de gravação. É curto, para não "
@@ -1755,6 +1846,17 @@ PADROES.update({
                   "$Sender_Name, $Time, $Content"}
         for t in ("privada", "grupo", "canal")}},
 })
+
+
+def opcoes_de_gravacao_de_chamada(cfg=None):
+    """Onde e como gravar uma chamada: pasta (a das gravacoes, senao a dos
+    arquivos salvos, senao uma dentro dos dados), canais e formato."""
+    cfg = cfg or Config()
+    destino = (cfg.get("chamada_gravar_pasta") or "").strip() \
+        or (cfg.get("pasta_salvar") or "").strip() \
+        or os.path.join(pasta_dados(), "gravacoes_de_chamadas")
+    return {"pasta": destino, "canais": cfg.get("chamada_gravar_canais"),
+            "formato": cfg.get("chamada_gravar_formato")}
 
 
 class Config:

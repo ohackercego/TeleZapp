@@ -63,6 +63,9 @@ class DialogoChamada(wx.Dialog):
         self._ao_ocultar = ao_ocultar
         self.situacao = wx.StaticText(self, label="", name="Situação")
         self.b_atender = wx.Button(self, wx.ID_ANY, "&Atender")
+        self.b_atender_gravar = wx.Button(self, wx.ID_ANY,
+                                          "Atender e &gravar")
+        self.b_gravar = wx.Button(self, wx.ID_ANY, "&Gravar a chamada")
         self.b_silenciar = wx.Button(self, wx.ID_ANY, "&Silenciar o microfone")
         self.b_tempo = wx.Button(self, wx.ID_ANY, "&Tempo de chamada")
         self.b_recusar = wx.Button(self, wx.ID_ANY, "&Recusar")
@@ -79,7 +82,9 @@ class DialogoChamada(wx.Dialog):
         self.rot_lista = wx.StaticText(self, label="Pessoas na chamada:")
         self.lista = wx.ListBox(self, name="Pessoas na chamada")
         self.botoes = {
-            ch.ATENDER: self.b_atender, ch.SILENCIAR: self.b_silenciar,
+            ch.ATENDER: self.b_atender,
+            ch.ATENDER_GRAVAR: self.b_atender_gravar,
+            ch.SILENCIAR: self.b_silenciar, ch.GRAVAR: self.b_gravar,
             ch.ADICIONAR: self.b_adicionar,
             ch.CAMERA: self.b_camera, ch.TELA: self.b_tela,
             ch.SOM_PC: self.b_som_pc,
@@ -167,6 +172,13 @@ class DialogoChamada(wx.Dialog):
         self.escolha_saida_pc.Bind(wx.EVT_CHOICE, self._saida_pc_escolhida)
         self.escolha_camera.Bind(wx.EVT_CHOICE, self._camera_escolhida)
         self.b_atender.Bind(wx.EVT_BUTTON, lambda e: acoes["atender"]())
+        self.b_atender_gravar.Bind(
+            wx.EVT_BUTTON,
+            lambda e: acoes["atender_gravar"]() if "atender_gravar" in acoes
+            else None)
+        self.b_gravar.Bind(
+            wx.EVT_BUTTON,
+            lambda e: acoes["gravar"]() if "gravar" in acoes else None)
         self.b_recusar.Bind(wx.EVT_BUTTON, lambda e: acoes["recusar"]())
         self.b_desligar.Bind(wx.EVT_BUTTON, lambda e: acoes["desligar"]())
         self.b_silenciar.Bind(wx.EVT_BUTTON, self._silenciar)
@@ -214,6 +226,7 @@ class DialogoChamada(wx.Dialog):
         self.b_camera.SetLabel(ch.rotulo_camera(c))
         self.b_tela.SetLabel(ch.rotulo_tela(c))
         self.b_som_pc.SetLabel(ch.rotulo_som_pc(c))
+        self.b_gravar.SetLabel(ch.rotulo_gravar(c))
         com_lista = bool(c.grupo and c.participantes)
         self.rot_lista.Show(com_lista)
         self.lista.Show(com_lista)

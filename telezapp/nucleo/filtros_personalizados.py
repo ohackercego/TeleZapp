@@ -21,8 +21,10 @@ import time
 
 from telezapp.nucleo import modelos as m
 
-# Os tipos que um filtro personalizado pode usar (todos, menos as trancadas)
-TIPOS = tuple(t for t in m.FILTROS_TIPO if t[0] != "trancadas")
+# Os tipos que um filtro personalizado pode usar (todos, menos as trancadas
+# e os contatos online, que dependem de uma verificacao em andamento)
+TIPOS = tuple(t for t in m.FILTROS_TIPO
+              if t[0] not in ("trancadas", "online"))
 _TIPOS_VALIDOS = {v for v, _ in TIPOS}
 # "Todas" nao serve para excluir: tiraria tudo
 _TIPOS_EXCLUIVEIS = _TIPOS_VALIDOS - {"todas"}

@@ -9,6 +9,7 @@ import datetime
 import os
 import queue
 import struct
+import threading
 import time
 import types
 
@@ -941,6 +942,64 @@ def test_presenca_do_telegram_online_visto_e_digitando(ambiente):
     assert (e.conversa_id, e.estado, e.quem) == ("-100", "digitando", "Bia")
     p.parar_presenca("-100")
     assert p._observada is None
+
+
+def test_contatos_online_do_telegram_em_lotes_e_ao_vivo(ambiente):
+    import asyncio
+    from telethon.tl import types as tipos
+    pedidos = []
+
+    class Cliente(ClienteFalso):
+        async def __call__(self, requisicao):
+            pedidos.append(requisicao)
+            return [
+                tipos.User(id=1, first_name="Ana", access_hash=1,
+                           status=tipos.UserStatusOnline(DATA)),
+                tipos.User(id=2, first_name="Bia", access_hash=2,
+                           status=tipos.UserStatusOffline(DATA)),
+                tipos.User(id=3, first_name="Cid", access_hash=3,
+                           status=tipos.UserStatusRecently()),
+                tipos.User(id=4, first_name="Descreve", bot=True,
+                           access_hash=4, status=tipos.UserStatusOnline(DATA)),
+                tipos.User(id=5, first_name="Eu", is_self=True,
+                           access_hash=5, status=tipos.UserStatusOnline(DATA)),
+                tipos.User(id=6, first_name="Fim", access_hash=6)]
+    cliente = Cliente()
+    p = ambiente.criar(cliente)
+    p.cliente = cliente
+    p.PAUSA_ENTRE_LOTES_S = 0
+    assert p.PRESENCA_DE_CONTATOS
+    asyncio.run(p._verificar_presenca(
+        ["1", "2", "3", "4", "5", "6"], threading.Event()))
+    assert len(pedidos) == 1 and len(pedidos[0].id) == 6
+    estados = {}
+    while not ambiente.fila.empty():
+        e = ambiente.fila.get_nowait()
+        if isinstance(e, ev.Presenca):
+            estados[e.conversa_id] = e.estado
+        elif isinstance(e, ev.ProgressoPresenca) and e.concluida:
+            estados["fim"] = (e.feitas, e.total)
+    # bot, a propria conta e quem esconde o status ficam de fora
+    assert estados == {"1": "online", "2": "offline", "3": "offline",
+                       "fim": (6, 6)}
+
+    # ao vivo: so de quem esta na verificacao, mesmo sem a conversa aberta
+    def ev_usuario(**campos):
+        base = dict(user_id=1, chat_id=None, typing=False, recording=False,
+                    uploading=False, cancel=False, online=False,
+                    last_seen=None, recently=False, within_weeks=False,
+                    within_months=False)
+        base.update(campos)
+        return types.SimpleNamespace(**base)
+    p._varridas = {"1"}
+    p._observada = None
+    asyncio.run(p._ao_usuario(ev_usuario(online=True)))
+    assert esperar(ambiente.fila, ev.Presenca).estado == "online"
+    asyncio.run(p._ao_usuario(ev_usuario(last_seen=DATA)))
+    assert esperar(ambiente.fila, ev.Presenca).estado == "offline"
+    asyncio.run(p._ao_usuario(ev_usuario(user_id=99, online=True)))
+    asyncio.run(p._ao_usuario(ev_usuario(typing=True)))     # digitando: nao
+    assert ambiente.fila.empty()
 
 
 def test_reagir_no_telegram_e_ver_a_reacao_dos_outros(ambiente):
