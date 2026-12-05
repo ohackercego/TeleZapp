@@ -92,6 +92,7 @@ from telezapp.nucleo.ia.provedores import ErroIA
 from telezapp.nucleo import backup
 from telezapp.nucleo import codigo_secreto
 from telezapp.nucleo import lista_conversas as lista_conv_nucleo
+from telezapp.nucleo import online as online_nucleo
 from telezapp.nucleo import lista_mensagens as lista_msg_nucleo
 from telezapp.nucleo import depuracao
 from telezapp.nucleo import trazer_contatos
@@ -132,7 +133,8 @@ for _chaves, _precisa in (
         (("chamada_link_entrar", "chamada_link_criar",
           "chamada_link_criar_video", "chamada_sala", "chamada_aprovacao",
           "chamada_reagir", "chamada_mao", "chamada_maos",
-          "chamada_video_de", "chamada_historico", "chamada_adicionar"),
+          "chamada_video_de", "chamada_historico", "chamada_adicionar",
+          "chamada_gravar", "chamada_atender_gravar", "ligar_gravar"),
          ("chamadas_whatsapp",)),
         (("chat_de_voz", "chat_de_voz_iniciar", "chat_de_voz_quem",
           "chat_de_voz_sair"), ("chamadas_telegram",))):
@@ -140,10 +142,12 @@ for _chaves, _precisa in (
         ITENS_POR_MODULO[_c] = _precisa
 
 MARCADOR = "marcador"
-ATALHOS_GLOBAIS = ("mostrar_janela", "atender_global", "recusar_global")
+ATALHOS_GLOBAIS = ("mostrar_janela", "atender_global", "recusar_global",
+                   "atender_gravar_global")
 ROTULO_GLOBAL = {"mostrar_janela": "chamar o TeleZapp",
                  "atender_global": "atender a chamada",
-                 "recusar_global": "recusar ou desligar a chamada"}
+                 "recusar_global": "recusar ou desligar a chamada",
+                 "atender_gravar_global": "atender e gravar a chamada"}
 TEXTO_SEM_CONVERSA = "Nenhuma conversa aberta. Aperte Enter numa conversa."
 TEXTO_SEM_MENSAGENS = "Esta conversa ainda não tem mensagens."
 TEXTO_SOMENTE_LEITURA = ("Esta conversa é somente leitura: você não pode "
@@ -768,7 +772,16 @@ class Janela(wx.Frame):
         self._quadro_de_video_pendente = False
         self.presenca = None      # ev.Presenca (online / visto) da aberta
         self.digitando = None     # (ev.Presenca, expira) da conversa aberta
-        self.editando = None      # mensagem minha que esta sendo editada
+        self.online = online_nucleo.Registro()    # quem esta conectado
+        self._online_set = frozenset()     # chaves online, para os filtros
+        self._online_extras = {}   # chave -> Conversa (pessoas dos grupos)
+        self._online_varrendo = {}  # conta -> verificando agora
+        self._online_ultima = {}    # conta -> monotonic da ultima verificacao
+        self._online_ultima_aviso = {}   # idem, do acompanhamento do aviso
+        self._online_feitas = {}    # conta -> pessoas verificadas
+        self._online_falar = False  # a pessoa pediu a lista: falar o andamento
+        self._online_refresco = None  # CallLater da lista, para juntar rajadas
+        self.editando = None     # mensagem minha que esta sendo editada
         self._rascunho_da_edicao = ""
         self._escrita_liberada = True   # a conversa aberta aceita mensagens
         self._caiu = set()        # contas que cairam (som de reconectada)
@@ -1027,6 +1040,12 @@ class Janela(wx.Frame):
         m_cham = wx.Menu()
         item(m_cham, "ligar", "&Ligar para esta conversa\tCtrl+Shift+L")
         item(m_cham, "ligar_video", "Ligar com &vídeo")
+        item(m_cham, "ligar_gravar",
+             "Ligar e gravar a conversa desde o &início")
+        item(m_cham, "chamada_atender_gravar",
+             "Atender e &gravar a chamada que está tocando")
+        item(m_cham, "chamada_gravar",
+             "Gravar ou parar de gravar a c&hamada\tCtrl+Shift+Y")
         item(m_cham, "chamada_camera", "Ligar ou desligar a &câmera")
         item(m_cham, "chamada_tela",
              "Compartilhar ou parar de compartilhar a &tela")
@@ -1239,6 +1258,10 @@ class Janela(wx.Frame):
             "recusar_global", "Recusar a chamada que está tocando ou desligar "
             "a chamada em andamento (atalho global, vale em qualquer "
             "programa)", "Chamadas", "")
+        self.atalhos.registrar(
+            "atender_gravar_global", "Atender e já gravar a chamada que está "
+            "tocando (atalho global, vale em qualquer programa)", "Chamadas",
+            "")
         self._atualizar_atalhos()
 
         ligacoes = {
@@ -1365,6 +1388,9 @@ class Janela(wx.Frame):
             "gravar_som_janela": lambda e: self._gravar(SOM_INTERNO),
             "ligar": lambda e: self._ligar(),
             "ligar_video": lambda e: self._ligar(video=True),
+            "ligar_gravar": lambda e: self._ligar(gravar=True),
+            "chamada_atender_gravar": lambda e: self._atender_gravando(),
+            "chamada_gravar": lambda e: self._alternar_gravacao_da_chamada(),
             "chamada_camera": lambda e: self._alternar_camera(),
             "chamada_tela": lambda e: self._alternar_tela(),
             "chamada_som_pc": lambda e: self._alternar_som_pc(),
@@ -1630,17 +1656,17 @@ class Janela(wx.Frame):
         if self.espera_de_chamada is not None:
             # segunda chamada tocando: atender troca de chamada e recusar
             # recusa so a nova (nunca desliga a atual sem querer)
-            if chave == "atender_global":
+            if chave in ("atender_global", "atender_gravar_global"):
                 self._aceitar_chamada_em_espera()
             else:
                 self._recusar_chamada_em_espera()
             return
         c = self.chamada
-        if chave == "atender_global":
+        if chave in ("atender_global", "atender_gravar_global"):
             if c is None or c.estado != ch.TOCANDO:
                 self.fala.falar("Nenhuma chamada tocando.", interromper=True)
                 return
-            self._atender_chamada()
+            self._atender_chamada(gravar=chave == "atender_gravar_global")
         elif c is None or not c.ativa:
             self.fala.falar("Nenhuma chamada em andamento.",
                             interromper=True)
@@ -2107,7 +2133,164 @@ class Janela(wx.Frame):
             log.exception("não consegui montar o status da conversa")
             return ""
 
+    # ------------------------------------------------ contatos online
+    def _online_atual(self):
+        """A lista mostra o tipo Contatos online."""
+        return self.filtro_tipo == "online" and not self._filtro_pers_vale()
+
+    def _provedores_de_presenca(self):
+        return [(cid, p) for cid, p in list(self.contas.provedores.items())
+                if getattr(p, "PRESENCA_DE_CONTATOS", False)
+                and self.estados.get(cid) == ev.CONECTADA] \
+            if self.contas else []
+
+    def _verificar_online(self, falar=False, aviso=False):
+        """Pergunta ao WhatsApp, aos poucos, quem esta online. `aviso`: o
+        acompanhamento do "ficou online" (as pessoas mais recentes), que nao
+        mexe na lista nem fala o andamento."""
+        origem = "conversas" if aviso else online_nucleo.origem_valida(
+            self.cfg.get("online_origem"))
+        quantidade = online_nucleo.LIMITE_DO_AVISO if aviso else \
+            online_nucleo.quantidade_valida(self.cfg.get("online_quantidade"))
+        validade = 60 if aviso else online_nucleo.VALIDADE_S
+        marcas = self._online_ultima_aviso if aviso else self._online_ultima
+        agora = time.monotonic()
+        comecou = False
+        for conta_id, p in self._provedores_de_presenca():
+            if self._online_varrendo.get(conta_id):
+                continue
+            ultima = marcas.get(conta_id)
+            if ultima is not None and agora - ultima < validade:
+                continue
+            marcas[conta_id] = agora
+            comecou = True
+            self._iniciar_verificacao(conta_id, p, origem, quantidade,
+                                      falar and not aviso)
+        if falar and not comecou:
+            self._online_resumo()
+
+    def _iniciar_verificacao(self, conta_id, p, origem, quantidade, falar):
+        conversas = [c for c in self.indice.values()
+                     if c.conta_id == conta_id]
+        salvos = p.contatos_salvos_ids() if origem == "salvos" else ()
+        ids = online_nucleo.escolher_conversas(conversas, origem,
+                                               quantidade, salvos,
+                                               self._trancadas_visiveis())
+        self._online_varrendo[conta_id] = True
+        self._online_feitas[conta_id] = 0
+        if falar:
+            self._online_falar = True
+        if not online_nucleo.usa_grupos(origem):
+            self._online_extras = {k: v for k, v in
+                                   self._online_extras.items()
+                                   if k[0] != conta_id}
+            p.verificar_presenca(ids)
+            return
+
+        def trabalho():
+            try:
+                candidatos = p.pessoas_dos_grupos()
+            except Exception:
+                log.exception("não consegui ler as pessoas dos grupos")
+                candidatos = []
+            wx.CallAfter(self._online_grupos_prontos, conta_id, p, ids,
+                         candidatos, quantidade)
+        threading.Thread(target=trabalho, daemon=True,
+                         name="pessoas-dos-grupos").start()
+
+    def _online_grupos_prontos(self, conta_id, p, ids, candidatos,
+                               quantidade):
+        if not self:
+            return
+        ja = {c.id for c in self.indice.values() if c.conta_id == conta_id}
+        novos = online_nucleo.escolher_de_grupos(candidatos, ja, quantidade)
+        self._online_extras = {k: v for k, v in self._online_extras.items()
+                               if k[0] != conta_id}
+        for id_, nome, grupo in novos:
+            c = m.Conversa(conta_id, id_, online_nucleo.nome_do_contato(
+                nome, grupo), servico="whatsapp", tipo="privada")
+            self._online_extras[c.chave] = c
+        p.verificar_presenca(ids + [i for i, _, _ in novos])
+
+    def _ev_progresso_presenca(self, e):
+        if e.concluida:
+            self._online_varrendo.pop(e.conta_id, None)
+            self._online_feitas.pop(e.conta_id, None)
+            if self._online_atual():
+                self._ordenar()
+                self._preencher_conversas()
+            if self._online_falar and not self._online_varrendo:
+                self._online_falar = False
+                self._online_resumo()
+            return
+        antes = self._online_feitas.get(e.conta_id, 0)
+        self._online_feitas[e.conta_id] = e.feitas
+        if self._online_falar:
+            for pct in online_nucleo.marcos(antes, e.feitas, e.total):
+                self.fala.falar(online_nucleo.texto_progresso(pct),
+                                interromper=True)
+
+    def _online_resumo(self):
+        n = len(self.conversas) if self._online_atual() else \
+            len(self._online_set)
+        self.fala.falar(online_nucleo.texto_resumo(n), interromper=True)
+
+    def _refazer_lista_online(self):
+        """Refaz a lista de contatos online; varias respostas seguidas viram
+        uma atualizacao so."""
+        if self._online_refresco is not None:
+            return
+        def refazer():
+            self._online_refresco = None
+            if self and self._online_atual():
+                self._ordenar()
+                self._preencher_conversas()
+        self._online_refresco = wx.CallLater(300, refazer)
+
+    def _registrar_online(self, e):
+        chave = (e.conta_id, e.conversa_id)
+        antes = self.online.mudar(chave, e.estado, e.quando)
+        if e.estado == "online" and online_nucleo.deve_avisar(
+                online_nucleo.aviso_valido(self.cfg.get("online_avisar")),
+                antes, bool(self._online_varrendo.get(e.conta_id)),
+                chave == self.atual):
+            conv = self.indice.get(chave) or self._online_extras.get(chave)
+            if conv is not None and conv.nome:
+                self.fala.falar(online_nucleo.texto_aviso(conv.nome))
+        elif e.estado == "offline" and self.cfg.get("online_avisar_saida") \
+                and online_nucleo.deve_avisar_saida(
+                    online_nucleo.aviso_valido(self.cfg.get("online_avisar")),
+                    antes, chave == self.atual):
+            conv = self.indice.get(chave) or self._online_extras.get(chave)
+            if conv is not None and conv.nome:
+                self.fala.falar(online_nucleo.texto_aviso_saida(conv.nome))
+        if antes != e.estado:
+            self._online_set = frozenset(self.online.online())
+            if self._online_atual():
+                self._refazer_lista_online()
+
+    @seguro
+    def _online_janela(self, em_uso):
+        """A janela entrou ou saiu de uso: com o aviso ligado, a conta so
+        aparece online enquanto ela esta em uso."""
+        if online_nucleo.aviso_valido(self.cfg.get("online_avisar")) != \
+                "todas":
+            return
+        for _, p in self._provedores_de_presenca():
+            p.janela_em_uso(em_uso)
+        if em_uso:
+            self._verificar_online(aviso=True)
+
+    def _abrir_extra_online(self, conv):
+        """Pessoa de um grupo, sem conversa ainda: cria a conversa."""
+        if conv.chave in self.indice or \
+                conv.chave not in self._online_extras:
+            return conv
+        return self._adotar_conversa_do_servidor(conv)
+
     def _ev_presenca(self, e):
+        if e.estado in ("online", "offline"):
+            self._registrar_online(e)
         if (e.conta_id, e.conversa_id) != self.atual or \
                 not self.cfg.get("status_no_titulo"):
             return
@@ -2704,6 +2887,7 @@ class Janela(wx.Frame):
             ev.CodigoPareamento: self._ev_codigo,
             ev.PareamentoFalhou: self._ev_pareamento_falhou,
             ev.Presenca: self._ev_presenca,
+            ev.ProgressoPresenca: self._ev_progresso_presenca,
             ev.ChamadaWhatsApp: self._ev_chamada_whatsapp,
             ev.ChamadaEmEspera: self._ev_chamada_em_espera,
             ev.SincronizacaoConcluida: self._ev_sincronia,
@@ -2712,6 +2896,7 @@ class Janela(wx.Frame):
             ev.ProgressoEnvio: self._ev_progresso_envio,
             ev.MidiaBaixada: self._ev_midia_baixada,
             ev.EstadoChamada: self._ev_chamada,
+            ev.GravacaoDeChamada: self._gravacao_de_chamada_pronta,
             ev.EstadoChatDeVoz: self._ev_chat_de_voz,
             ev.ChamadaEmAndamento: self._ev_chamada_em_andamento,
             ev.ResultadoDeConvites: self._ev_resultado_de_convites,
@@ -2752,6 +2937,11 @@ class Janela(wx.Frame):
             if avisar:
                 self.fala.falar("%s conectado." % servico)
             self._trazer_contatos_da_conta(e.conta_id)
+            self.online.esquecer_conta(e.conta_id)
+            self._online_ultima.pop(e.conta_id, None)
+            self._online_ultima_aviso.pop(e.conta_id, None)
+            if self.IsActive():
+                wx.CallLater(3000, self._online_janela, True)
             if self.interrompidas.pop(e.conta_id, None) is not None:
                 self._atualizar_titulo()
         elif e.estado == ev.PRECISA_LOGIN:
@@ -2989,6 +3179,21 @@ class Janela(wx.Frame):
             if self._precisa_das_favoritas() and self.banco else ()
         posicoes = self._posicoes_das_fixadas() \
             if self.cfg.get("manter_posicao_fixadas") else None
+        self._online_set = frozenset(self.online.online())
+        if self._online_atual():
+            # contatos online: em ordem alfabetica, e tambem as pessoas dos
+            # grupos que ainda nao tem conversa
+            candidatas = list(self.indice.values()) + [
+                c for k, c in self._online_extras.items()
+                if k not in self.indice]
+            self.conversas = sorted(
+                (c for c in candidatas
+                 if "#" not in c.id and (
+                     c.chave == self.atual
+                     or self._passa_nos_filtros(c, favoritas))),
+                key=lambda c: m._sem_acento(c.nome))
+            self._atualizar_titulo()
+            return
         self.conversas = sorted(
             (c for c in self.indice.values()
              if "#" not in c.id and (
@@ -3027,6 +3232,9 @@ class Janela(wx.Frame):
         uma vez so, em vez de normalizar a cada conversa)."""
         if em_uso is None:
             em_uso = self._lista_em_uso()
+        if self._online_atual():
+            return "%s, %s" % (c.nome, "online" if self.online.estado(
+                c.chave) == "online" else "offline")
         _, trecho, autor, estado = self.previas.get(
             c.chave, (0, "", "", ""))
         voz = ""
@@ -3295,6 +3503,8 @@ class Janela(wx.Frame):
         valor = cfg.get("filtro_conversas")
         if valor == "trancadas" and cfg.get("trancadas_exigir_codigo"):
             return "todas"        # so com o codigo, a cada abertura
+        if valor == "online":
+            return "todas"        # depende de uma verificacao feita na hora
         return valor if valor in dict(m.FILTROS_TIPO) else "todas"
 
     def _trancadas_visiveis(self):
@@ -5089,7 +5299,8 @@ class Janela(wx.Frame):
             return filtros_nucleo.passa(c, self._filtro_pers_atual(),
                                         self.busca, favoritas)
         if not m.passa_filtro(c, self.filtro_tipo, self.filtro_conta,
-                              self.busca, favoritas):
+                              self.busca, favoritas, self._online_set,
+                              self._trancadas_visiveis()):
             return False
         if self.filtro_pasta and c.conta_id == self._conta_pasta:
             return pastas_nucleo.passa(c.id, self.filtro_pasta,
@@ -5177,6 +5388,11 @@ class Janela(wx.Frame):
     def _aplicar_filtros(self, falar=True):
         self._ordenar()
         self._preencher_conversas()
+        if self._online_atual():
+            # pergunta ao WhatsApp quem esta online: fala o andamento e, no
+            # fim, "Lista atualizada: N contatos online"
+            self._verificar_online(falar=falar)
+            return
         if falar:
             nome = (self._filtro_pers_atual()["nome"]
                     if self._filtro_pers_vale()
@@ -5325,6 +5541,7 @@ class Janela(wx.Frame):
         """A janela voltou ao foco: o que chegou na conversa aberta enquanto
         ela estava sem foco passa a contar como lido, tambem no celular."""
         evento.Skip()
+        self._online_janela(bool(evento.GetActive()))
         if evento.GetActive():
             self._avisar_leitura_pendente()
 
@@ -5839,7 +6056,7 @@ class Janela(wx.Frame):
                 self.cfg.get("chamada_saida") or "")
 
     @seguro
-    def _ligar(self, video=False):
+    def _ligar(self, video=False, gravar=False):
         if self.chamada is not None and self.chamada.ativa:
             self.fala.falar("Já há uma chamada em andamento.",
                             interromper=True)
@@ -5852,7 +6069,14 @@ class Janela(wx.Frame):
             self.fala.falar("Abra ou selecione uma conversa para ligar.",
                             interromper=True)
             return
-        self._ligar_para(conv, video)
+        if gravar:
+            p = self._provedor_de_chamada(conv.conta_id)
+            if p is None or not getattr(p, "suporta_gravar", False) or \
+                    conv.tipo != "privada":
+                self.fala.falar("Esta conversa ainda não grava chamadas.",
+                                interromper=True)
+                return
+        self._ligar_para(conv, video, gravar)
 
     def _iniciar_chamada(self):
         """O botao da conversa: pergunta se e audio ou video. O que nao da
@@ -5868,8 +6092,9 @@ class Janela(wx.Frame):
         if tipo:
             self._ligar_para(conv, tipo == "video")
 
-    def _ligar_para(self, conv, video=False):
-        """Liga para a conversa com uma pessoa, se a conta puder."""
+    def _ligar_para(self, conv, video=False, gravar=False):
+        """Liga para a conversa com uma pessoa, se a conta puder. `gravar`: a
+        chamada comeca gravada."""
         if conv.tipo != "privada":
             if self._chat_de_voz_disponivel(conv):
                 self._entrar_chat_de_voz(conv)
@@ -5902,10 +6127,14 @@ class Janela(wx.Frame):
                 return
             self._registrar_destino_de_video(p)
             log.info("ligando com vídeo (%s)", conv.conta_id)
+            if gravar:
+                p.gravar_ao_conectar(conv.id)
             p.ligar(conv.id, mic, saida, video=True,
                     camera=self.cfg.get("chamada_camera") or "")
             return
         log.info("ligando (%s)", conv.conta_id)
+        if gravar:
+            p.gravar_ao_conectar(conv.id)
         p.ligar(conv.id, mic, saida)
 
     def _ev_chamada_whatsapp(self, e):
@@ -6043,7 +6272,8 @@ class Janela(wx.Frame):
                 tela=e.tela, som_pc=e.som_pc, suporta_tela=e.suporta_tela,
                 suporta_som_pc=e.suporta_som_pc, grupo=e.grupo,
                 participantes=list(e.participantes),
-                suporta_adicionar=e.suporta_adicionar)
+                suporta_adicionar=e.suporta_adicionar,
+                suporta_gravar=e.suporta_gravar, gravando=e.gravando)
             mudou = True
         else:
             if e.nome and not c.nome:
@@ -6056,6 +6286,14 @@ class Janela(wx.Frame):
             mudou_pc = c.aplicar_compartilhamento(
                 e.tela, e.som_pc, e.suporta_tela, e.suporta_som_pc)
             antes_gente = list(c.participantes)
+            c.suporta_gravar = e.suporta_gravar
+            if e.gravando != c.gravando:
+                c.gravando = e.gravando
+                if c.gravando:
+                    self.fala.falar(ch.fala_gravacao(True), interromper=True)
+                    if self.cfg.get("chamada_gravar_bipes"):
+                        bipe("chamada_gravando")
+                self._atualizar_dialogo_chamada(c)
             c.grupo, c.suporta_adicionar = e.grupo, e.suporta_adicionar
             c.participantes = list(e.participantes)
             if c.participantes != antes_gente and not mudou:
@@ -6095,8 +6333,14 @@ class Janela(wx.Frame):
             # sem janela, "Enter atende" nao vale: diz o atalho
             canon = self.atalhos.efetivo("atender_global")
             rec = self.atalhos.efetivo("recusar_global")
-            fala = "%s Para atender, %s." % (
-                a.situacao, nucleo_atalhos.texto_falado(canon))
+            grav = self.atalhos.efetivo("atender_gravar_global")
+            fala = a.situacao
+            if canon:
+                fala += " Para atender, %s." % nucleo_atalhos.texto_falado(
+                    canon)
+            if grav:
+                fala += " Para atender e gravar, %s." % \
+                    nucleo_atalhos.texto_falado(grav)
             if rec:
                 fala += " Para recusar, %s." % nucleo_atalhos.texto_falado(rec)
             self.fala.falar(fala, interromper=True)
@@ -6184,6 +6428,8 @@ class Janela(wx.Frame):
             "som_pc": self._alternar_som_pc,
             "trocar_som_pc": self._trocar_som_pc,
             "atender": self._atender_chamada,
+            "atender_gravar": self._atender_gravando,
+            "gravar": self._alternar_gravacao_da_chamada,
             "recusar": self._desligar_chamada,
             "desligar": self._desligar_chamada,
             "silenciar": self._silenciar_chamada,
@@ -6217,7 +6463,8 @@ class Janela(wx.Frame):
             return False
         if c.estado not in (ch.TOCANDO, ch.ENCERRADA):
             return False
-        return bool(self.atalhos.efetivo("atender_global"))
+        return bool(self.atalhos.efetivo("atender_global")
+                    or self.atalhos.efetivo("atender_gravar_global"))
 
     def _chamada_fechada(self):
         self.dlg_chamada = None
@@ -7239,11 +7486,51 @@ class Janela(wx.Frame):
         self.fala.falar("%s." % escolhida[0], interromper=True)
 
     @seguro
-    def _atender_chamada(self):
+    def _atender_gravando(self):
+        c = self.chamada
+        if c is None or c.estado != ch.TOCANDO:
+            self.fala.falar("Nenhuma chamada tocando.", interromper=True)
+            return
+        self._atender_chamada(gravar=True)
+
+    @seguro
+    def _alternar_gravacao_da_chamada(self):
+        c = self._chamada_em_curso()
+        p = self._provedor_de_chamada(c.conta_id) if c else None
+        if c is None:
+            return
+        if p is None or not getattr(p, "suporta_gravar", False):
+            self.fala.falar("Esta conta ainda não grava chamadas.",
+                            interromper=True)
+            return
+        if c.estado not in (ch.CONECTANDO, ch.EM_CHAMADA):
+            self.fala.falar("A gravação só começa depois que a chamada "
+                            "conectar.", interromper=True)
+            return
+        p.gravar_chamada(c.conversa_id)
+
+    @seguro
+    def _gravacao_de_chamada_pronta(self, e):
+        """Terminou de gravar uma chamada: diz onde o arquivo ficou."""
+        if self.cfg.get("chamada_gravar_bipes"):
+            bipe("chamada_gravada")
+        if e.erro:
+            self.fala.falar(e.erro)
+            return
+        self.fala.falar(ch.fala_gravacao_salva(e.caminho))
+
+    @seguro
+    def _atender_chamada(self, gravar=False):
         c = self.chamada
         p = self._provedor_de_chamada(c.conta_id) if c else None
         if c is None or p is None:
             return
+        if gravar:
+            if getattr(p, "suporta_gravar", False):
+                p.gravar_ao_conectar(c.conversa_id)
+            else:
+                self.fala.falar("Esta conta ainda não grava chamadas.",
+                                interromper=True)
         mic, saida = self._dispositivos_da_chamada()
         com_video = c.video and getattr(p, "suporta_video", False)
         if com_video:
@@ -7632,8 +7919,13 @@ class Janela(wx.Frame):
     def _abrir_selecionada_na_lista(self):
         conv = self._conversa_selecionada()
         if conv is None:
-            self.fala.falar("Nenhuma conversa selecionada.")
-            return
+            i = self.lista_conv.GetSelection()
+            extra = self._online_extras.get(self._chaves_conv[i]) \
+                if 0 <= i < len(self._chaves_conv) else None
+            if extra is None:
+                self.fala.falar("Nenhuma conversa selecionada.")
+                return
+            conv = self._abrir_extra_online(extra)
         self._abrir_conversa(conv)
 
     def _alinhar_autores(self, conv, msgs):

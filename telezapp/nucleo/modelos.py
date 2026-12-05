@@ -1039,6 +1039,7 @@ FILTROS_TIPO = (("todas", "Todas as conversas"),
                 ("nao_lidas", "Não lidas"),
                 ("citacoes", "Menções e respostas"),
                 ("pessoais", "Individuais"),
+                ("online", "Contatos online"),
                 ("grupos", "Grupos"),
                 ("canais", "Canais"),
                 ("fixadas", "Fixadas"),
@@ -1069,10 +1070,12 @@ ROTULO_TODAS_AS_CONTAS = "Todas as contas"
 
 
 def passa_filtro(c, tipo="todas", conta=CONTA_TODAS, busca="",
-                 com_favoritas=()):
+                 com_favoritas=(), online=(), com_trancadas=False):
     """A conversa aparece na lista? `conta`: "todas", um servico
     ("telegram", "whatsapp") ou "conta:<id>". `tipo`: ver FILTROS_TIPO;
-    `com_favoritas`: chaves das conversas que tem mensagem favorita. As
+    `com_favoritas`: chaves das conversas que tem mensagem favorita;
+    `online`: chaves das pessoas conectadas agora (`com_trancadas`: as
+    trancadas tambem entram nesse tipo). As
     arquivadas so aparecem nos tipos Arquivadas e Fixadas. Valor desconhecido
     nao filtra."""
     if busca and not casa_busca(c.nome, busca):
@@ -1085,6 +1088,11 @@ def passa_filtro(c, tipo="todas", conta=CONTA_TODAS, busca="",
         return c.tipo == "status"        # um por pessoa, como uma conversa
     if c.tipo == "status":
         return False                     # so aparece no filtro Status
+    if tipo == "online":
+        # arquivada ou nao, tanto faz; a trancada so quando as trancadas
+        # estao a vista (sem codigo, ou o codigo ja digitado)
+        return (c.tipo == "privada" and c.chave in online
+                and (com_trancadas or not c.trancada))
     if tipo == "trancadas":
         return bool(c.trancada)
     if c.trancada:

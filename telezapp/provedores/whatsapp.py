@@ -42,6 +42,7 @@ from telezapp.nucleo import eventos as ev
 from telezapp.nucleo import grupo as ng
 from telezapp.nucleo import limpeza
 from telezapp.nucleo import localizacao
+from telezapp.nucleo import online
 from telezapp.nucleo import uso
 from telezapp.provedores.base import APAGAR_PENDENTE
 from telezapp.nucleo import mencoes as nucleo_mencoes
@@ -1360,6 +1361,19 @@ def conteudo_de(interna):
         return m.OUTRO, ("mensagem agendada do WhatsApp: o conteúdo ainda "
                          "está cifrado e o TeleZapp não consegue abri-lo. "
                          "Veja no celular"), 0, "", 0
+    if "placeholderMessage" in presentes:
+        # o WhatsApp esconde o conteudo dos aparelhos conectados (so o celular
+        # o recebe): nao ha o que abrir aqui
+        try:
+            tipo_ph = interna.placeholderMessage.PlaceholderType.Name(
+                interna.placeholderMessage.type)
+        except Exception:
+            tipo_ph = "?"
+        log.info("mensagem oculta dos aparelhos conectados: tipo=%s", tipo_ph)
+        return m.OUTRO, ("mensagem que o WhatsApp não entrega aos aparelhos "
+                         "conectados, só ao celular, como um código de "
+                         "verificação. Veja no celular"), \
+            0, "", 0
     # nao reconhecido: o nome do campo fica na mensagem e no registro, para
     # tratarmos cada caso
     desconhecidos = sorted(presentes - SO_CONTROLE)
@@ -1721,6 +1735,13 @@ class ProvedorWhatsApp(Provedor):
         self._disponivel = False    # presenca "disponivel" enviada
         self._observadas = {}       # JID da conversa observada -> conversa_id
         self._presenca_cid = None   # a conversa aberta com presenca
+        self._varridas = {}         # JID verificado (contatos online) -> id
+        self._presencas_recebidas = 0
+        self._presencas_sem_par = 0
+        self._varrendo = False      # verificando quem esta online
+        self._cancelar_varredura = threading.Event()
+        self._janela_usada = False  # a janela do programa esta em uso
+        self._janela_gen = 0        # para o atraso de 20 s ao sair da janela
         self._ouvinte = None
         self._ouvinte_quedas = None
         self._sinais_de_queda = []   # (monotonic, sinal) dos avisos recentes
@@ -5319,8 +5340,20 @@ class ProvedorWhatsApp(Provedor):
             return                  # ja abriram outra conversa
         self._presenca_cid = None
         self._observadas = {}
+        self._reavaliar_disponibilidade()
+
+    def _precisa_disponivel(self):
+        """A conta precisa aparecer online? Com uma conversa aberta, durante a
+        verificacao de contatos online ou, com o aviso de "ficou online"
+        ligado, enquanto a janela esta em uso."""
+        return bool(self._presenca_cid) or self._varrendo or \
+            self._janela_usada
+
+    def _reavaliar_disponibilidade(self):
+        """Volta a conta ao normal quando nada mais pede presenca (o celular
+        so toca se o computador nao aparece online)."""
         if self.cliente is None or not self._conectada or \
-                not self._disponivel:
+                not self._disponivel or self._precisa_disponivel():
             return
         from neonize.utils.enum import Presence
         try:
@@ -5331,12 +5364,125 @@ class ProvedorWhatsApp(Provedor):
 
     def _id_observado(self, jid):
         return self._observadas.get(jid_texto(jid)) or \
-            self._id_da_conversa(jid)
+            self._varridas.get(jid_texto(jid)) or self._id_da_conversa(jid)
+
+    # ---- contatos online
+    PRESENCA_DE_CONTATOS = True
+
+    def contatos_salvos_ids(self):
+        try:
+            return {i for i, _, _ in self.contatos_da_conta()}
+        except Exception as e:
+            log.warning("não consegui ler os contatos salvos: %r", e)
+            return set()
+
+    def pessoas_dos_grupos(self):
+        """[(id, nome, nome do grupo)]: as pessoas dos grupos de que participo
+        (com telefone conhecido), menos eu. Leitura local; pode demorar com
+        muitos grupos, por isso a janela chama fora da tela."""
+        if self.cliente is None or not self._conectada:
+            return []
+        meu = {re.sub(r"\D", "", self.conta.telefone or "")} - {""}
+        try:
+            eu = self.cliente.get_me()
+            meu |= {eu.JID.User, eu.LID.User} - {""}
+        except Exception:
+            pass
+        achadas, vistas = [], set()
+        for g in self.cliente.get_joined_groups():
+            grupo = g.GroupName.Name or "Grupo"
+            for p in g.Participants:
+                alvo = self._numero_do_jid(p.JID)
+                if alvo.Server != "s.whatsapp.net" or not alvo.User or \
+                        alvo.User in meu or p.JID.User in meu:
+                    continue
+                id_ = jid_texto(alvo)
+                if id_ in vistas:
+                    continue
+                vistas.add(id_)
+                nome = self.nome_de_participante(id_) or "+" + alvo.User
+                achadas.append((id_, nome, grupo))
+        return achadas
+
+    def verificar_presenca(self, ids):
+        self.cancelar_verificacao()
+        ids = [i for i in dict.fromkeys(ids) if i.endswith("@s.whatsapp.net")]
+        if not ids or self.cliente is None or not self._conectada:
+            self.barramento.publicar(ev.ProgressoPresenca(
+                self.conta.id, 0, 0, True))
+            return
+        parar = threading.Event()
+        self._cancelar_varredura = parar
+        self._varrendo = True
+        threading.Thread(target=self._verificar, args=(ids, parar),
+                         daemon=True, name="presenca-whatsapp").start()
+
+    def cancelar_verificacao(self):
+        self._cancelar_varredura.set()
+
+    def _verificar(self, ids, parar):
+        from neonize.utils.enum import Presence
+        total, feitas = len(ids), 0
+        self._presencas_recebidas = self._presencas_sem_par = 0
+        try:
+            try:
+                if not self._disponivel:
+                    self.cliente.send_presence(Presence.AVAILABLE)
+                    self._disponivel = True
+            except Exception as e:
+                log.warning("não consegui ficar disponível: %r", e)
+            for cid in ids:
+                if parar.is_set() or self._parar.is_set() or \
+                        not self._conectada:
+                    break
+                try:
+                    jid = self._jid(cid)
+                    self._varridas[jid_texto(jid)] = cid
+                    self.cliente.subscribe_presence(jid)
+                except Exception as e:
+                    log.warning("não consegui verificar uma pessoa: %r", e)
+                feitas += 1
+                if feitas % 5 == 0 or feitas == total:
+                    self.barramento.publicar(ev.ProgressoPresenca(
+                        self.conta.id, feitas, total))
+                parar.wait(online.PAUSA_ENTRE_PESSOAS_S)
+            # as ultimas respostas ainda estao a caminho
+            parar.wait(online.ESPERA_FINAL_S)
+        finally:
+            log.info("verificação de presença: %d pessoas assinadas, %d "
+                     "respostas recebidas (%d de endereço não reconhecido)",
+                     feitas, self._presencas_recebidas,
+                     self._presencas_sem_par)
+            if self._cancelar_varredura is parar:
+                self._varrendo = False
+            self.barramento.publicar(ev.ProgressoPresenca(
+                self.conta.id, feitas, total, True))
+            self._reavaliar_disponibilidade()
+
+    def janela_em_uso(self, em_uso):
+        """Com o aviso de "ficou online" ligado, a conta aparece online so
+        enquanto a janela esta em uso; ao sair dela, 20 segundos depois volta
+        ao normal para o celular tocar."""
+        self._janela_gen += 1
+        gen = self._janela_gen
+        if em_uso:
+            self._janela_usada = True
+            return
+        def largar():
+            if gen == self._janela_gen:
+                self._janela_usada = False
+                self._reavaliar_disponibilidade()
+        t = threading.Timer(20, lambda: self._fila.put(largar))
+        t.daemon = True
+        t.start()
 
     def _ao_presenca(self, cliente, e):
         """Online ou visto por ultimo da pessoa da conversa aberta."""
         try:
             cid = self._id_observado(e.From)
+            self._presencas_recebidas += 1
+            if jid_texto(e.From) not in self._varridas and                     jid_texto(e.From) not in self._observadas:
+                self._presencas_sem_par += 1
             if e.Unavailable:
                 self.barramento.publicar(ev.Presenca(
                     self.conta.id, cid, "offline",
@@ -8241,6 +8387,7 @@ class ProvedorWhatsApp(Provedor):
         self._voz.adicionar_ligado = caixa("chamada_adicionar_whatsapp")
         self._voz.link_ligado = caixa("chamada_por_link_whatsapp")
         self._voz.espera_ligada = caixa("chamada_em_espera")
+        self._voz.opcoes_de_gravacao = config.opcoes_de_gravacao_de_chamada
         self._voz.nome_de_jid = self._nome_na_chamada
         self._voz.membros_de = self._membros_do_grupo
 
@@ -8530,6 +8677,19 @@ class ProvedorWhatsApp(Provedor):
 
     def silenciar_chamada(self, conversa_id, silenciar):
         self._comando_de_chamada("silenciar", conversa_id, silenciar)
+
+    @property
+    def suporta_gravar(self):
+        return self._voz is not None
+
+    def gravar_chamada(self, conversa_id, gravar=None):
+        """Liga ou desliga a gravacao da chamada (None alterna)."""
+        self._comando_de_chamada("gravar", conversa_id, gravar)
+
+    def gravar_ao_conectar(self, conversa_id):
+        """A chamada que vai ser feita ou atendida comeca gravada."""
+        if self._voz is not None:
+            self._voz.gravar_ao_conectar(conversa_id)
 
     def trocar_dispositivos(self, conversa_id, microfone="", saida=""):
         self._comando_de_chamada("trocar_dispositivos", conversa_id,

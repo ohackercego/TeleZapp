@@ -422,6 +422,9 @@ NOTAS = {
     "mencao_ou_resposta": ((1047, 70), (1319, 70), (1047, 70)),
     "reacao_recebida": ((1319, 55), (1568, 55)),
     "desligada": ((494, 120), (392, 120), (330, 120)),
+    # gravar uma chamada: tres bipes que sobem ao comecar, tres que descem
+    "chamada_gravando": ((659, 70), (784, 70), (988, 70)),
+    "chamada_gravada": ((988, 70), (784, 70), (659, 70)),
     # curto: nao pode entrar na gravacao
     "gravando": ((784, 60), (1047, 60)),
     "voto_enquete": ((1047, 60), (1319, 60)),

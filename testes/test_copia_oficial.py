@@ -42,6 +42,23 @@ def test_arquivo_alterado_faltando_ou_a_mais_nao_e_oficial(programa, mexer):
     assert co.conferir_programa(str(programa), lambda: lista) == co.MODIFICADA
 
 
+def test_modulo_tirado_na_instalacao_nao_torna_a_copia_nao_oficial(programa):
+    import json
+    (programa / "telegram.dll").write_bytes(b"do telegram")
+    (programa / "modulos.json").write_text(json.dumps({"modulos": [
+        {"codigo": "telegram", "arquivos": ["telegram.dll"]},
+        {"codigo": "whatsapp", "arquivos": ["_internal/a.dll"]}]}))
+    lista = _lista(programa)()
+    (programa / "telegram.dll").unlink()
+    # sem a lista de modulos instalados, faltar arquivo continua sendo alerta
+    assert co.conferir_programa(str(programa), lambda: lista) == co.MODIFICADA
+    (programa / "modulos-instalados.txt").write_text("whatsapp\n")
+    assert co.conferir_programa(str(programa), lambda: lista) == co.OFICIAL
+    # modulo marcado que perdeu arquivo segue sendo alerta
+    (programa / "_internal" / "a.dll").unlink()
+    assert co.conferir_programa(str(programa), lambda: lista) == co.MODIFICADA
+
+
 def test_versao_nao_publicada_e_falha_de_rede_sao_coisas_diferentes(programa):
     assert co.conferir_programa(str(programa), lambda: None) == \
         co.NAO_PUBLICADA

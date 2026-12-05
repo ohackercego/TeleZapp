@@ -186,6 +186,16 @@ class QrPareamento:
 
 
 @dataclass
+class ProgressoPresenca:
+    """A verificacao de quem esta online andou: `feitas` de `total` pessoas.
+    `concluida`: acabou (ou foi interrompida)."""
+    conta_id: str
+    feitas: int
+    total: int
+    concluida: bool = False
+
+
+@dataclass
 class Presenca:
     """Como esta a outra pessoa na conversa observada. `estado`: "online",
     "offline" (`quando` = ultima vez, em segundos; ou `aprox`, como
@@ -261,6 +271,19 @@ class EstadoChamada:
     grupo: bool = False
     participantes: tuple = ()
     suporta_adicionar: bool = False
+    # gravar a chamada: se a conta sabe e se esta gravando agora
+    suporta_gravar: bool = False
+    gravando: bool = False
+
+
+@dataclass
+class GravacaoDeChamada:
+    """Terminou de gravar uma chamada: `caminho` do arquivo (vazio se nao
+    havia nada para guardar) e `erro` se nao deu."""
+    conta_id: str
+    conversa_id: str
+    caminho: str = ""
+    erro: str = ""
 
 
 @dataclass

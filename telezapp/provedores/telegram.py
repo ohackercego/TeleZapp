@@ -765,6 +765,8 @@ class ProvedorTelegram(Provedor):
         # Telegram, que a contagem de nao lidas nao mostra
         self._pendencias = {}
         self._observada = None                  # conversa com a presenca aberta
+        self._varridas = set()                  # pessoas dos contatos online
+        self._cancelar_varredura = threading.Event()
         self._historias_em = 0.0                # ultima busca de historias
         self._conversas = {}                    # conversa_id -> Conversa
         # conversas com bots que estavam arquivadas e ficam assim, mesmo que
@@ -4299,41 +4301,120 @@ class ProvedorTelegram(Provedor):
         if self._observada == conversa_id:
             self._observada = None
 
-    async def _ler_status(self, conversa_id):
+    def _presenca_do_status(self, conversa_id, estado):
+        """O ev.Presenca que o status do usuario do Telegram diz (None se o
+        usuario esconde o status ou nao o tem)."""
         from telethon.tl import types as tipos
+        if isinstance(estado, tipos.UserStatusOnline):
+            return ev.Presenca(self.conta.id, conversa_id, "online")
+        if isinstance(estado, tipos.UserStatusOffline):
+            return ev.Presenca(self.conta.id, conversa_id, "offline",
+                               quando=estado.was_online.timestamp())
+        if isinstance(estado, tipos.UserStatusRecently):
+            return ev.Presenca(self.conta.id, conversa_id, "offline",
+                               aprox="recentemente")
+        if isinstance(estado, tipos.UserStatusLastWeek):
+            return ev.Presenca(self.conta.id, conversa_id, "offline",
+                               aprox="na última semana")
+        if isinstance(estado, tipos.UserStatusLastMonth):
+            return ev.Presenca(self.conta.id, conversa_id, "offline",
+                               aprox="no último mês")
+        return None
+
+    async def _ler_status(self, conversa_id):
         try:
             ent = await self.cliente.get_entity(self._chat_id(conversa_id))
         except Exception:
             return
-        estado = getattr(ent, "status", None)
-        if isinstance(estado, tipos.UserStatusOnline):
-            p = ev.Presenca(self.conta.id, conversa_id, "online")
-        elif isinstance(estado, tipos.UserStatusOffline):
-            p = ev.Presenca(self.conta.id, conversa_id, "offline",
-                            quando=estado.was_online.timestamp())
-        elif isinstance(estado, tipos.UserStatusRecently):
-            p = ev.Presenca(self.conta.id, conversa_id, "offline",
-                            aprox="recentemente")
-        elif isinstance(estado, tipos.UserStatusLastWeek):
-            p = ev.Presenca(self.conta.id, conversa_id, "offline",
-                            aprox="na última semana")
-        elif isinstance(estado, tipos.UserStatusLastMonth):
-            p = ev.Presenca(self.conta.id, conversa_id, "offline",
-                            aprox="no último mês")
-        else:
-            return
-        self.barramento.publicar(p)
+        p = self._presenca_do_status(conversa_id,
+                                     getattr(ent, "status", None))
+        if p is not None:
+            self.barramento.publicar(p)
+
+    # ---- contatos online
+    PRESENCA_DE_CONTATOS = True
+    LOTE_DE_PRESENCA = 100
+    PAUSA_ENTRE_LOTES_S = 0.5
+
+    def contatos_salvos_ids(self):
+        return {i for i, _, _ in self.contatos_da_conta()}
+
+    def verificar_presenca(self, ids):
+        """O Telegram devolve o status de ate 100 usuarios por pedido, sem
+        assinar um a um: cada lote vira ev.Presenca e o andamento, ev.
+        ProgressoPresenca."""
+        self.cancelar_verificacao()
+        ids = [i for i in dict.fromkeys(ids) if i.isdigit()]
+        parar = threading.Event()
+        self._cancelar_varredura = parar
+        self._varridas |= set(ids)
+        if not ids or self._agendar(
+                self._verificar_presenca(ids, parar)) is None:
+            self.barramento.publicar(ev.ProgressoPresenca(
+                self.conta.id, 0, 0, True))
+
+    def cancelar_verificacao(self):
+        self._cancelar_varredura.set()
+
+    async def _verificar_presenca(self, ids, parar):
+        from telethon.tl import functions
+        total, feitas, achadas = len(ids), 0, 0
+        try:
+            for ini in range(0, total, self.LOTE_DE_PRESENCA):
+                if parar.is_set():
+                    break
+                lote = ids[ini:ini + self.LOTE_DE_PRESENCA]
+                entradas = []
+                for cid in lote:
+                    try:
+                        entradas.append(
+                            await self.cliente.get_input_entity(int(cid)))
+                    except Exception:
+                        pass
+                usuarios = []
+                if entradas:
+                    try:
+                        usuarios = await self.cliente(
+                            functions.users.GetUsersRequest(entradas))
+                    except Exception as e:
+                        log.warning("não consegui ler o status de um lote: "
+                                    "%r", e)
+                for u in usuarios:
+                    if getattr(u, "bot", False) or getattr(u, "is_self",
+                                                           False):
+                        continue
+                    p = self._presenca_do_status(
+                        str(u.id), getattr(u, "status", None))
+                    if p is not None:
+                        achadas += 1
+                        self.barramento.publicar(p)
+                feitas += len(lote)
+                self.barramento.publicar(ev.ProgressoPresenca(
+                    self.conta.id, feitas, total))
+                await asyncio.sleep(self.PAUSA_ENTRE_LOTES_S)
+        finally:
+            log.info("verificação de presença: %d pessoas, %d com status "
+                     "visível", feitas, achadas)
+            self.barramento.publicar(ev.ProgressoPresenca(
+                self.conta.id, feitas, total, True))
 
     async def _ao_usuario(self, evento):
         """Online, visto por ultimo e "digitando" de quem a conversa
         observada e (ou de quem digita no grupo observado)."""
         try:
             observada = self._observada
-            if observada is None:
-                return
             em_grupo = getattr(evento, "chat_id", None)
             cid = str(em_grupo) if em_grupo else str(evento.user_id)
             if cid != observada:
+                # pessoa dos contatos online: so conectou ou desconectou
+                if not em_grupo and cid in self._varridas:
+                    if evento.online:
+                        self.barramento.publicar(ev.Presenca(
+                            self.conta.id, cid, "online"))
+                    elif evento.last_seen or evento.recently or \
+                            evento.within_weeks or evento.within_months:
+                        self.barramento.publicar(ev.Presenca(
+                            self.conta.id, cid, "offline"))
                 return
             quem = ""
             if em_grupo:

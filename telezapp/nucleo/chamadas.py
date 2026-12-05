@@ -34,6 +34,8 @@ ATENDER, RECUSAR, DESLIGAR, SILENCIAR, TEMPO, FECHAR, CAMERA = (
     "atender", "recusar", "desligar", "silenciar", "tempo", "fechar",
     "camera")
 ADICIONAR = "adicionar"        # convidar mais gente (WhatsApp, experimental)
+GRAVAR = "gravar"              # gravar a chamada (as duas vozes)
+ATENDER_GRAVAR = "atender_gravar"   # atender ja gravando
 
 # Estados de quem esta numa chamada em grupo (os do WhatsApp)
 CONECTADO, CONVIDADO, TOCANDO_PARA = "connected", "invited", "ringing"
@@ -165,6 +167,8 @@ class Chamada:
     participantes: list = field(default_factory=list)  # (jid, nome, estado)
     suporta_adicionar: bool = False  # da para convidar mais gente
     por_link: bool = False          # entrou por um link (grupo com video)
+    suporta_gravar: bool = False    # a conta sabe gravar a chamada
+    gravando: bool = False          # a chamada esta sendo gravada
     _agora: object = field(default=time.monotonic, repr=False)
 
     @property
@@ -243,6 +247,20 @@ def rotulo_tela(c):
 def rotulo_som_pc(c):
     return "Parar de compartilhar o so&m do computador" if c.som_pc \
         else "Compartilhar o so&m do computador"
+
+
+def rotulo_gravar(c):
+    return "Parar de &gravar a chamada" if c.gravando \
+        else "&Gravar a chamada"
+
+
+def fala_gravacao(gravando):
+    return "Gravando a chamada." if gravando else "Gravação da chamada parada."
+
+
+def fala_gravacao_salva(caminho):
+    return "Gravação salva em %s." % caminho if caminho \
+        else "A chamada não tinha som para gravar."
 
 
 def fala_compartilhamento(antes, depois):
@@ -344,7 +362,8 @@ def apresentar(c):
             ("%s está ligando para você por vídeo." if c.video
              else "%s está ligando para você.") % quem,
             de % quem + ". Enter atende, Escape recusa.",
-            (ATENDER, RECUSAR), ATENDER, "toque")
+            (ATENDER, ATENDER_GRAVAR, RECUSAR) if c.suporta_gravar
+            else (ATENDER, RECUSAR), ATENDER, "toque")
     if c.estado == CHAMANDO:
         por_video = " por vídeo" if c.video else ""
         if c.grupo:
@@ -377,7 +396,12 @@ def apresentar(c):
         partilha = texto_do_compartilhamento(c)
         if partilha:
             video += " " + partilha
+        grava = " Gravando a chamada." if c.gravando else ""
+        if grava:
+            mudo += grava
         botoes = [SILENCIAR]
+        if c.suporta_gravar:
+            botoes.append(GRAVAR)
         if c.suporta_adicionar:
             botoes.append(ADICIONAR)
         if c.suporta_som_pc:

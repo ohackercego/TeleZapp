@@ -2900,6 +2900,78 @@ def test_presenca_online_visto_e_digitando(amb):
     assert amb.c.presencas == ["AVAILABLE", "UNAVAILABLE"]
 
 
+def test_verificar_presenca_assina_cada_pessoa_e_solta_a_conta(amb,
+                                                               monkeypatch):
+    from telezapp.nucleo import online
+    monkeypatch.setattr(online, "PAUSA_ENTRE_PESSOAS_S", 0)
+    monkeypatch.setattr(online, "ESPERA_FINAL_S", 0)
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    p = amb.p
+    ana, bia = "5551988887777@s.whatsapp.net", "5551955550002@s.whatsapp.net"
+    p.verificar_presenca([ana, bia, ana, "123@g.us"])
+    fim = esperar(amb.fila, ev.ProgressoPresenca)
+    while not fim.concluida:
+        fim = esperar(amb.fila, ev.ProgressoPresenca)
+    assert (fim.feitas, fim.total) == (2, 2)
+    # so as pessoas, uma vez cada; a conta fica disponivel so durante
+    assert amb.c.assinadas == ["5551988887777", "5551955550002"]
+    assert amb.c.presencas == ["AVAILABLE", "UNAVAILABLE"]
+    assert not p._varrendo
+    # a resposta de quem so foi verificado chega com o id dessa pessoa
+    p._ao_presenca(amb.c, types.SimpleNamespace(
+        From=jid("5551955550002"), Unavailable=False, LastSeen=0))
+    e = esperar(amb.fila, ev.Presenca)
+    assert (e.conversa_id, e.estado) == (bia, "online")
+
+
+def test_verificar_presenca_sem_ninguem_termina_na_hora(amb):
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    amb.p.verificar_presenca([])
+    fim = esperar(amb.fila, ev.ProgressoPresenca)
+    assert fim.concluida and fim.total == 0
+
+
+def test_conta_fica_disponivel_enquanto_a_janela_esta_em_uso(amb):
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    p = amb.p
+    p.observar_presenca("5551988887777@s.whatsapp.net")
+    for _ in range(100):
+        if getattr(amb.c, "assinadas", None):
+            break
+        threading.Event().wait(0.02)
+    p.janela_em_uso(True)                 # aviso de "ficou online" ligado
+    p.parar_presenca("5551988887777@s.whatsapp.net")
+    threading.Event().wait(0.3)
+    assert amb.c.presencas == ["AVAILABLE"]       # a janela ainda pede
+    p._janela_usada = False
+    p._reavaliar_disponibilidade()
+    assert amb.c.presencas == ["AVAILABLE", "UNAVAILABLE"]
+
+
+def test_pessoas_dos_grupos_e_contatos_salvos(amb):
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    amb.c.grupos = (
+        N.GroupInfo(JID=jid("111", "g.us"),
+                    GroupName=N.GroupName(Name="Família"),
+                    Participants=[
+                        N.GroupParticipant(JID=jid("5551999998888")),   # eu
+                        N.GroupParticipant(JID=jid("5551988887777")),
+                        N.GroupParticipant(JID=jid("5551955550002"))]),
+        N.GroupInfo(JID=jid("222", "g.us"),
+                    GroupName=N.GroupName(Name="Time"),
+                    Participants=[
+                        N.GroupParticipant(JID=jid("5551988887777"))]))
+    gente = amb.p.pessoas_dos_grupos()
+    assert [(i, g) for i, _, g in gente] == [
+        ("5551988887777@s.whatsapp.net", "Família"),
+        ("5551955550002@s.whatsapp.net", "Família")]
+    assert gente[0][1]          # tem nome (ou, no minimo, o telefone)
+
+
 def test_reagir_envia_a_reacao_e_guarda_a_minha(amb):
     original = _chegou(amb)
     amb.p.reagir(original, "👍")
@@ -5698,12 +5770,12 @@ def test_privacidade_baixa_a_colecao_uma_vez_quando_nunca_viu_o_ajuste(
     assert len(baixadas) == 1
 
 
-def test_sem_o_ajuste_no_celular_vale_o_padrao_manter(tmp_path):
+def test_sem_o_ajuste_no_celular_vale_o_padrao_manter(tmp_path, monkeypatch):
     cliente = ClienteFalso()
     cliente.fetch_app_state = lambda nome, full_sync=False: None   # nada chega
     p, banco = _provedor_com_cliente(tmp_path, cliente)
     import telezapp.provedores.whatsapp as w
-    w.time.sleep = lambda s: None
+    monkeypatch.setattr(w.time, "sleep", lambda s: None)
     assert p._manter_arquivadas() == "keep"
 
 
@@ -6245,6 +6317,15 @@ def test_mensagem_agendada_cifrada_diz_que_nao_abre():
     tipo, texto, *_ = wa.conteudo_de(x)
     assert tipo == m.OUTRO
     assert texto.startswith("mensagem agendada do WhatsApp")
+    assert not texto.startswith("tipo do WhatsApp")
+
+
+def test_mensagem_oculta_dos_aparelhos_conectados_diz_para_ver_no_celular():
+    x = E.Message()
+    x.placeholderMessage.type = E.PlaceholderMessage.MASK_LINKED_DEVICES
+    tipo, texto, *_ = wa.conteudo_de(x)
+    assert tipo == m.OUTRO
+    assert "Veja no celular" in texto
     assert not texto.startswith("tipo do WhatsApp")
 
 

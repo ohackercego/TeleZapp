@@ -190,6 +190,17 @@ class Provedor(ABC):
         """Silencia ou reativa o microfone durante a chamada."""
         raise NotImplementedError
 
+    suporta_gravar = False
+
+    def gravar_chamada(self, conversa_id, gravar=None):
+        """Liga ou desliga a gravacao da chamada (None alterna). A conta que
+        nao sabe gravar nao publica `suporta_gravar`."""
+        raise NotImplementedError
+
+    def gravar_ao_conectar(self, conversa_id):
+        """A chamada que vai ser feita ou atendida comeca gravada."""
+        raise NotImplementedError
+
     # Segunda chamada com outra em andamento (recurso experimental): a
     # pessoa recusa a nova ou encerra a atual para atender a nova.
     def recusar_chamada_em_espera(self, conversa_id):
@@ -667,6 +678,29 @@ class Provedor(ABC):
 
     def parar_presenca(self, conversa_id):
         """A conversa foi fechada: nao precisa mais dos avisos."""
+
+    # ---- contatos online (so o WhatsApp)
+    PRESENCA_DE_CONTATOS = False
+
+    def pessoas_dos_grupos(self):
+        """[(id, nome, nome do grupo)] das pessoas dos grupos, para a lista de
+        contatos online. Leitura local."""
+        return []
+
+    def contatos_salvos_ids(self):
+        """Ids dos contatos salvos na agenda da conta. Leitura local."""
+        return set()
+
+    def verificar_presenca(self, ids):
+        """Assina, aos poucos, a presenca destas pessoas: cada resposta chega
+        como ev.Presenca; o andamento, como ev.ProgressoPresenca."""
+
+    def cancelar_verificacao(self):
+        """Interrompe a verificacao em andamento."""
+
+    def janela_em_uso(self, em_uso):
+        """A janela do programa esta em uso (ativa)? O WhatsApp so avisa a
+        presenca das pessoas enquanto a conta aparece online."""
 
     def depurar_conversa(self, conversa_id):
         """Dados do servico sobre a conversa, para o menu Depurar (como o

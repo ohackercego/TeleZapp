@@ -542,6 +542,7 @@ class _Ligacao:
         self.eco_pc = None              # tira a voz do outro do som captado
         self.codificador = None         # midia.video.Codificador
         self.recebendo_video = False
+        self.gravacao = None            # midia.gravacao_chamada.GravadorDeChamada
 
 
 class ChamadasWhatsApp:
@@ -573,6 +574,10 @@ class ChamadasWhatsApp:
         self.link_ligado = lambda: False   # chamadas por link (experimental)
         self.nome_de_jid = lambda jid, pn="": ""   # nome de um participante
         self.membros_de = lambda cid: None         # [jid] do grupo, ou None
+        # gravar a chamada: onde e como guardar (a janela/provedor define) e
+        # as chamadas que devem gravar assim que o som abrir
+        self.opcoes_de_gravacao = lambda: {}
+        self._gravar_ao_conectar = set()
         self._ofertas = {}              # call_id -> convite de chamada em grupo
         self._vistos_de_grupo = {}      # call_id -> quando; mesmo sem a caixa
         self._eventos_cedo = {}         # call_id -> eventos antes do id
@@ -676,12 +681,13 @@ class ChamadasWhatsApp:
         c.suporta_tela = self.suporta_video and com_video
         c.suporta_som_pc = self.suporta_som_pc
         c.suporta_adicionar = self._pode_convidar(c)
+        c.suporta_gravar = True
         self.barramento.publicar(ev.EstadoChamada(
             self.conta_id, str(c.conversa_id), c.estado, c.nome, c.entrante,
             c.motivo, c.erro, c.video, c.camera, c.video_remoto,
             c.suporta_video, c.tela, c.som_pc, c.suporta_tela,
             c.suporta_som_pc, c.grupo, tuple(c.participantes),
-            c.suporta_adicionar))
+            c.suporta_adicionar, c.suporta_gravar, c.gravando))
 
     def _pode_convidar(self, c):
         """Da para convidar mais gente? So em chamada em andamento e com a
@@ -702,9 +708,13 @@ class ChamadasWhatsApp:
                 lig.parar.set()
                 self._parar_camera(lig)
                 self._parar_som_pc(lig)
+                self._gravar_ao_conectar.discard(cid)
                 self.ligacoes.pop(cid, None)
+        if estado == ch.ENCERRADA:
+            c.gravando = False
         self._publicar(c)
         if estado == ch.ENCERRADA:
+            self._terminar_gravacao(cid, lig)
             self._registrar_para_uso(lig)
             self._promover_espera()
 
@@ -1699,6 +1709,77 @@ class ChamadasWhatsApp:
                 return
             lig.chamada.mudo = bool(silenciar)
 
+    # ------------------------------------------------- gravar a chamada
+    def gravar_ao_conectar(self, cid):
+        """A proxima chamada com `cid` (a que vai ser feita ou atendida) comeca
+        gravada assim que o som abrir."""
+        with self._trava:
+            self._gravar_ao_conectar.add(cid)
+
+    def gravar(self, cid, gravar=None):
+        """Liga (ou desliga) a gravacao da chamada; `gravar` None alterna."""
+        with self._trava:
+            lig = self.ligacoes.get(cid)
+            if lig is None or lig.chamada.estado not in (
+                    ch.CONECTANDO, ch.EM_CHAMADA):
+                return
+            ligar = (lig.gravacao is None) if gravar is None else bool(gravar)
+            if ligar == (lig.gravacao is not None):
+                return
+        if ligar:
+            self._comecar_gravacao(cid, lig)
+        else:
+            self._terminar_gravacao(cid, lig)
+
+    def _comecar_gravacao(self, cid, lig):
+        from telezapp.midia import gravacao_chamada as gc
+        op = self.opcoes_de_gravacao() or {}
+        try:
+            pasta = op.get("pasta") or ""
+            if not pasta:
+                raise ValueError("sem pasta")
+            gravador = gc.GravadorDeChamada(
+                pasta, gc.nome_do_arquivo(lig.chamada.nome),
+                estereo=gc.canais_validos(op.get("canais")) == "estereo",
+                formato=op.get("formato"))
+            gravador.iniciar()
+        except Exception:
+            log.exception("não consegui começar a gravar a chamada")
+            self._avisar("Não consegui começar a gravar a chamada.")
+            return
+        with self._trava:
+            if lig.gravacao is not None or lig.parar.is_set():
+                gravador.parar()
+                return
+            lig.gravacao = gravador
+            lig.chamada.gravando = True
+        log.info("gravando a chamada em %s", gravador.pasta)
+        self._publicar(lig.chamada)
+
+    def _terminar_gravacao(self, cid, lig):
+        """Para de gravar e, fora da thread da chamada, fecha o arquivo e avisa
+        onde ficou (GravacaoDeChamada)."""
+        with self._trava:
+            gravador, lig.gravacao = lig.gravacao, None
+            if gravador is None:
+                return
+            lig.chamada.gravando = False
+            ainda = lig.chamada.estado != ch.ENCERRADA
+        if ainda:
+            self._publicar(lig.chamada)
+
+        def fechar():
+            caminho, erro = "", ""
+            try:
+                caminho = gravador.parar()
+            except Exception:
+                log.exception("não consegui salvar a gravação da chamada")
+                erro = "Não consegui salvar a gravação da chamada."
+            self.barramento.publicar(ev.GravacaoDeChamada(
+                self.conta_id, str(cid), caminho, erro))
+        threading.Thread(target=fechar, name="chamada-salvar-gravacao",
+                         daemon=True).start()
+
     def trocar_dispositivos(self, cid, microfone="", saida=""):
         with self._trava:
             lig = self.ligacoes.get(cid)
@@ -2049,6 +2130,11 @@ class ChamadasWhatsApp:
                                            midia_eco.LIGADOS["ruido"])
         if midia_eco.LIGADOS["retorno"]:
             lig.retorno = midia_eco.CancelaRetorno()
+        with self._trava:
+            gravar = cid in self._gravar_ao_conectar
+            self._gravar_ao_conectar.discard(cid)
+        if gravar:
+            self._comecar_gravacao(cid, lig)
         for alvo, nome in ((self._enviar, "chamada-mic"),
                            (self._receber, "chamada-voz")):
             t = threading.Thread(target=alvo, args=(lig,), name=nome,
@@ -2107,6 +2193,7 @@ class ChamadasWhatsApp:
                         dados = self._sem_eco(lig, bytes(dados))
                     dados = self._com_som_do_computador(lig, bytes(dados))
                     self._avisar_retorno(lig, bytes(dados))
+                    self._gravar_meu_quadro(lig, dados)
                     if not self.ponte.escrever_quadro(lig.call_id,
                                                       bytes(dados)):
                         falhas += 1
@@ -2148,6 +2235,28 @@ class ChamadasWhatsApp:
             log.exception("erro no som do computador da chamada; desligado")
             self._parar_som_pc(lig)
             return dados
+
+    def _gravar_meu_quadro(self, lig, dados):
+        """Copia o quadro enviado para a gravacao, se ela esta ligada. Um erro
+        aqui nunca derruba a chamada: a gravacao e que e desligada."""
+        gravador = lig.gravacao
+        if gravador is None:
+            return
+        try:
+            gravador.meu(bytes(dados))
+        except Exception:
+            log.exception("erro ao gravar a chamada; gravação parada")
+            self._terminar_gravacao(lig.chamada.conversa_id, lig)
+
+    def _gravar_quadro_dele(self, lig, quadro):
+        gravador = lig.gravacao
+        if gravador is None:
+            return
+        try:
+            gravador.outro(bytes(quadro))
+        except Exception:
+            log.exception("erro ao gravar a chamada; gravação parada")
+            self._terminar_gravacao(lig.chamada.conversa_id, lig)
 
     def _avisar_retorno(self, lig, dados):
         """Diz ao tira-retorno o que estamos mandando (a referencia dele)."""
@@ -2216,6 +2325,7 @@ class ChamadasWhatsApp:
                         break
                     if quadro:
                         quadro = self._sem_retorno(lig, quadro)
+                        self._gravar_quadro_dele(lig, quadro)
                         t2 = time.perf_counter()
                         fluxo.write(quadro)
                         t3 = time.perf_counter()
