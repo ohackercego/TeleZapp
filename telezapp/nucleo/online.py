@@ -57,6 +57,25 @@ def usa_grupos(origem):
     return origem in ("grupos", "tudo")
 
 
+def chave_texto(chave):
+    """(conta, conversa) como guardado nas opcoes."""
+    return "%s|%s" % chave
+
+
+def ignorada(lista, chave):
+    """A pessoa foi tirada do rastreamento de Contatos online?"""
+    return chave_texto(chave) in (lista or ())
+
+
+def alternar_ignorada(lista, chave):
+    """A lista nova, com a pessoa tirada ou posta de volta."""
+    texto = chave_texto(chave)
+    atual = [x for x in (lista or ()) if x != texto]
+    if len(atual) == len(lista or ()):
+        atual.append(texto)
+    return atual
+
+
 def _pessoa_verificavel(c):
     """A conversa e com uma pessoa que o servico sabe dizer se esta online:
     numero do WhatsApp ou usuario (id numerico) do Telegram."""

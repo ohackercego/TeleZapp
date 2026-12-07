@@ -29,10 +29,13 @@ telezapp\\__init__.py (a mesma que sai na tag). Precisa do gh (GitHub CLI)
 com login feito para --publicar.
 """
 import argparse
+import gzip
 import hashlib
 import html
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -125,6 +128,98 @@ def montar_zip(pasta, destino):
     return h.hexdigest()
 
 
+LIMITE_DE_ARQUIVOS = 900        # o GitHub aceita 1000 arquivos por Release
+
+
+def arquivos_da_release_anterior(pasta_tmp):
+    """O arquivos.json da ultima Release publicada, ou {} (sem Release ou sem
+    esse arquivo nela: tudo cai no zip inteiro na primeira vez)."""
+    try:
+        tag = subprocess.run(
+            ["gh", "release", "view", "--json", "tagName", "-q", ".tagName"],
+            cwd=RAIZ, capture_output=True, text=True, check=True
+        ).stdout.strip()
+        os.makedirs(pasta_tmp, exist_ok=True)
+        subprocess.run(
+            ["gh", "release", "download", tag, "--pattern", "arquivos.json",
+             "--dir", pasta_tmp, "--clobber"], cwd=RAIZ, check=True,
+            capture_output=True)
+        with open(os.path.join(pasta_tmp, "arquivos.json"),
+                  encoding="utf-8") as f:
+            return json.load(f)["arquivos"]
+    except (subprocess.CalledProcessError, OSError, ValueError, KeyError,
+            FileNotFoundError):
+        return {}
+
+
+def montar_arquivos(zip_, versao, saida, anteriores):
+    """Le o zip do programa e grava `arquivos.json` (caminho -> SHA-256,
+    tamanho, tamanho comprimido e a Release onde esta a copia) e, so dos
+    arquivos que mudaram desde a Release anterior, a copia comprimida
+    `<sha256>.gz` em saida/arquivos. Arquivo igual ao da anterior mantem a
+    Release de onde ja vinha (null: so existe no zip). Devolve (caminho do
+    arquivos.json, lista das copias a enviar)."""
+    pasta = os.path.join(saida, "arquivos")
+    shutil.rmtree(pasta, ignore_errors=True)
+    os.makedirs(pasta)
+    arquivos, novos = {}, {}
+    with zipfile.ZipFile(zip_) as z:
+        for info in z.infolist():
+            if info.is_dir() or not info.filename.startswith("TeleZapp/"):
+                continue
+            rel = info.filename[len("TeleZapp/"):]
+            dados = z.read(info)
+            sha = hashlib.sha256(dados).hexdigest()
+            antes = anteriores.get(rel)
+            if antes and antes.get("sha256") == sha:
+                arquivos[rel] = dict(antes)
+                continue
+            gz = os.path.join(pasta, sha + ".gz")
+            if sha not in novos:
+                with open(gz, "wb") as f:
+                    f.write(gzip.compress(dados, compresslevel=9, mtime=0))
+                novos[sha] = gz
+            arquivos[rel] = {"sha256": sha, "tamanho": len(dados),
+                             "gz": os.path.getsize(gz), "tag": versao}
+    if not anteriores or len(novos) > LIMITE_DE_ARQUIVOS:
+        print("Sem Release anterior com arquivos.json (ou mais de %d "
+              "arquivos mudaram): esta Release vai só com o zip inteiro." %
+              LIMITE_DE_ARQUIVOS)
+        for rel in arquivos:
+            if arquivos[rel].get("tag") == versao:
+                arquivos[rel]["tag"] = None
+        novos = {}
+    for rel, info in arquivos.items():
+        info.setdefault("gz", 0)
+        info.setdefault("tag", None)
+    caminho = os.path.join(saida, "arquivos.json")
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump({"versao": versao, "arquivos": arquivos}, f,
+                  ensure_ascii=False, indent=0, sort_keys=True)
+    return caminho, sorted(novos.values())
+
+
+def conferir_com_a_lista_oficial(lista_json, conferencia):
+    """O arquivos.json e a lista do validador de copia oficial
+    (TeleZapp.conferencia.txt) vem do mesmo programa e tem de dizer o mesmo:
+    senao uma pasta montada pela atualizacao so do que mudou seria acusada de
+    "copia nao oficial". Devolve as diferencas (vazio = tudo certo)."""
+    with open(lista_json, encoding="utf-8") as f:
+        a = {r: i["sha256"] for r, i in json.load(f)["arquivos"].items()}
+    b = {}
+    for linha in open(conferencia, encoding="utf-8"):
+        h, _, r = linha.strip().partition(" *")
+        if r and r != "instalador/TeleZapp.exe":
+            b[r] = h
+    return sorted(r for r in set(a) | set(b) if a.get(r) != b.get(r))
+
+
+def enviar_em_lotes(tag, caminhos, lote=40):
+    for i in range(0, len(caminhos), lote):
+        subprocess.check_call(["gh", "release", "upload", tag,
+                               *caminhos[i:i + lote]], cwd=RAIZ)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pasta", default=os.path.join(
@@ -176,13 +271,33 @@ def main():
                                             hash_zip))
     print("Confira as notas em %s antes de publicar." % notas)
 
+    anteriores = arquivos_da_release_anterior(
+        os.path.join(args.saida, "anterior")) if args.publicar else {}
+    lista_json, copias = montar_arquivos(zip_, versao, args.saida, anteriores)
+    print("arquivos.json: %d cópia(s) comprimida(s) das que mudaram." %
+          len(copias))
+    divergentes = conferir_com_a_lista_oficial(lista_json, conferencia)
+    if divergentes:
+        sys.exit("O arquivos.json não bate com %s (%d arquivo(s), por "
+                 "exemplo %s): a atualização só do que mudou geraria o alerta "
+                 "de cópia não oficial. Nada foi publicado." % (
+                     os.path.basename(conferencia), len(divergentes),
+                     ", ".join(divergentes[:3])))
+
     comando = ["gh", "release", "create", versao, instalador, zip_, arquivo_hash,
                conferencia, consulta, "--title", "TeleZapp %s" % versao, "--notes-file", notas]
     comando.append("--prerelease" if args.prerelease else "--latest")
     if not args.publicar:
         print("Para publicar:\n  " + " ".join(comando))
+        print("Depois, as cópias e, por último, o arquivos.json (sem ele o "
+              "programa usa o zip inteiro).")
         return
-    sys.exit(subprocess.call(comando, cwd=RAIZ))
+    if subprocess.call(comando, cwd=RAIZ):
+        sys.exit(1)
+    # o arquivos.json vai por ultimo: ate ele existir, quem atualiza usa o zip
+    enviar_em_lotes(versao, copias)
+    sys.exit(subprocess.call(["gh", "release", "upload", versao, lista_json],
+                             cwd=RAIZ))
 
 
 if __name__ == "__main__":

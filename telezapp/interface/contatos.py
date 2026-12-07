@@ -27,7 +27,7 @@ def rotulo_contato(c, servico, conta):
     return "%s, %s (%s)" % (", ".join(partes), servico, conta)
 
 
-def avisar_conta(prov, conversa_id, nome, telefone, falar):
+def avisar_conta(prov, conversa_id, nome, telefone, falar, na_agenda=False):
     """Conta ao servico o nome dado a um contato (em segundo plano), para a
     conta reconhecer a pessoa. So fala se o servico aceitou ou se tentou e
     nao deu; provedor que nao sabe fazer isso nao diz nada."""
@@ -36,11 +36,17 @@ def avisar_conta(prov, conversa_id, nome, telefone, falar):
 
     def enviar():
         try:
-            ok = bool(prov.salvar_contato(conversa_id, nome, telefone))
+            if na_agenda:
+                ok = bool(prov.salvar_contato(conversa_id, nome, telefone,
+                                              na_agenda=True))
+            else:
+                ok = bool(prov.salvar_contato(conversa_id, nome, telefone))
         except Exception:
             ok = False
         if ok:
-            wx.CallAfter(falar, "Contato %s salvo também na conta." % nome)
+            wx.CallAfter(falar, "Contato %s salvo também na conta%s." % (
+                nome, " e pedido ao celular que guarde na agenda"
+                if na_agenda else ""))
         elif getattr(prov, "ACEITA_CONTATOS", False):
             wx.CallAfter(falar, "Não consegui avisar a conta. O nome ficou "
                                 "só no TeleZapp.")
@@ -53,8 +59,10 @@ class DialogoContato(wx.Dialog):
 
     def __init__(self, pai, titulo, contas, nome="", telefone="",
                  travar_conta=False, pedir_telefone=True,
-                 rotulo_telefone="Telefone com DDD (opcional ao editar)"):
-        """contas: [(conta_id, rotulo)]."""
+                 rotulo_telefone="Telefone com DDD (opcional ao editar)",
+                 com_agenda=False):
+        """contas: [(conta_id, rotulo)]. `com_agenda` mostra a caixa de
+        salvar tambem na agenda do celular."""
         super().__init__(pai, title=titulo, style=wx.DEFAULT_DIALOG_STYLE)
         self.contas = contas
         lay = wx.BoxSizer(wx.VERTICAL)
@@ -81,11 +89,19 @@ class DialogoContato(wx.Dialog):
                 lambda: wx.TextCtrl(self, value=telefone,
                                     name="Telefone com DDD",
                                     size=(380, -1)))
+        self.agenda = None
+        if com_agenda:
+            self.agenda = wx.CheckBox(
+                self, label="Salvar também na &agenda do celular")
+            lay.Add(self.agenda, 0, wx.LEFT | wx.RIGHT | wx.TOP, 10)
         lay.Add(self.CreateStdDialogButtonSizer(wx.OK | wx.CANCEL), 0,
                 wx.ALL | wx.ALIGN_RIGHT, 10)
         self.SetSizerAndFit(lay)
         self.CentreOnParent()
         self.nome.SetFocus()
+
+    def na_agenda(self):
+        return bool(self.agenda and self.agenda.GetValue())
 
     def escolhido(self):
         """(conta_id, nome, telefone digitado)."""
@@ -111,11 +127,12 @@ def adicionar_contato(pai, banco, contas, falar):
             "Contatos, Salvar a pessoa desta conversa.",
             "Contatos", wx.OK | wx.ICON_INFORMATION, pai)
         return None
-    dlg = DialogoContato(pai, "Adicionar contato", aceitam)
+    dlg = DialogoContato(pai, "Adicionar contato", aceitam, com_agenda=True)
     try:
         if dlg.ShowModal() != wx.ID_OK:
             return None
         conta_id, nome, tel = dlg.escolhido()
+        na_agenda = dlg.na_agenda()
     finally:
         dlg.Destroy()
     telefone = m.normalizar_telefone(tel)
@@ -133,7 +150,8 @@ def adicionar_contato(pai, banco, contas, falar):
     # a forma registrada pode ser outra (Brasil sem o 9)
     telefone = "+" + id_.split("@")[0]
     banco.salvar_contato(conta_id, id_, nome, telefone)
-    avisar_conta(contas.provedor(conta_id), id_, nome, telefone, falar)
+    avisar_conta(contas.provedor(conta_id), id_, nome, telefone, falar,
+                 na_agenda)
     return (conta_id, id_), "Contato %s adicionado." % nome
 
 
@@ -281,11 +299,14 @@ class GerenciadorContatos(wx.Dialog):
             self, "Editar contato",
             [(c[0], "%s (%s)" % (m.SERVICOS.get(servico, servico),
                                   conta_nome))],
-            nome=c[2], telefone=c[3], travar_conta=True)
+            nome=c[2], telefone=c[3], travar_conta=True,
+            com_agenda=bool(getattr(self.contas.provedor(c[0]),
+                                    "ACEITA_CONTATOS", False)))
         try:
             if dlg.ShowModal() != wx.ID_OK:
                 return
             _, nome, tel = dlg.escolhido()
+            na_agenda = dlg.na_agenda()
         finally:
             dlg.Destroy()
         if not nome:
@@ -296,7 +317,7 @@ class GerenciadorContatos(wx.Dialog):
         self.banco.salvar_contato(c[0], c[1], nome, telefone)
         self._mudou((c[0], c[1]), "Contato %s salvo." % nome)
         avisar_conta(self.contas.provedor(c[0]), c[1], nome, telefone,
-                     self.falar)
+                     self.falar, na_agenda)
 
     def _remover(self):
         escolhidos = self.marcas.escolhidos()
@@ -342,18 +363,22 @@ class GerenciadorContatos(wx.Dialog):
         self.lista.SetFocus()
 
 
-def dialogo_salvar_pessoa(pai, contas, nome, telefone=""):
+def dialogo_salvar_pessoa(pai, contas, nome, telefone="", com_agenda=False):
     """Pergunta nome e telefone ao salvar a pessoa de uma conversa; devolve
-    (nome, telefone) ou None."""
+    (nome, telefone, na_agenda) ou None. `com_agenda` mostra a caixa de
+    salvar tambem na agenda do celular."""
     dlg = DialogoContato(pai, "Salvar contato", contas, nome=nome,
-                         telefone=telefone, travar_conta=True)
+                         telefone=telefone, travar_conta=True,
+                         com_agenda=com_agenda)
     try:
         if dlg.ShowModal() != wx.ID_OK:
             return None
         _, nome, tel = dlg.escolhido()
+        na_agenda = dlg.na_agenda()
     finally:
         dlg.Destroy()
-    return (nome, m.normalizar_telefone(tel) or "") if nome else None
+    return (nome, m.normalizar_telefone(tel) or "", na_agenda) \
+        if nome else None
 
 
 class DialogoEscolherPessoa(wx.Dialog):

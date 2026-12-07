@@ -393,3 +393,13 @@ def test_tipo_online_so_aparece_com_a_opcao_ligada(j):
     assert "online" in dict(j._tipos_atuais)
     j._aplicar_opcao("online_lista", False)
     assert "online" not in dict(j._tipos_atuais)
+
+
+def test_ignorar_pessoa_no_rastreio():
+    from telezapp.nucleo import online as o
+    chave = ("c1", "5511@s.whatsapp.net")
+    assert not o.ignorada([], chave)
+    lista = o.alternar_ignorada([], chave)
+    assert o.ignorada(lista, chave)
+    assert not o.ignorada(lista, ("c1", "outra@s.whatsapp.net"))
+    assert o.alternar_ignorada(lista, chave) == []

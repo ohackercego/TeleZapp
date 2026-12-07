@@ -954,3 +954,88 @@ def test_telegram_toque_parado_ha_mais_de_90_s_nao_prende_a_linha():
     asyncio.run(ct.ChamadasTelegram._descartar_toques_parados(Falso()))
     assert saiu == [1] and mudou == [(1, ch.ENCERRADA, ch.PERDIDA)]
     assert set(Falso.chamadas) == {2, 3}
+
+
+# ------------------------------------------- silencio do outro lado
+class _Relogio:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def _vigia():
+    r = _Relogio()
+    return ch.VigiaDeSilencio(agora=r), r
+
+
+def test_silencio_avisa_em_20s_e_encerra_60s_depois():
+    v, r = _vigia()
+    r.t += 19
+    assert v.verificar(True) is None
+    r.t += 1
+    assert v.verificar(True) == ch.SILENCIO_AVISAR
+    assert v.verificar(True) is None          # so avisa uma vez
+    r.t += 59
+    assert v.verificar(True) is None
+    r.t += 1
+    assert v.verificar(True) == ch.SILENCIO_ENCERRAR
+    assert v.verificar(True) is None          # e so encerra uma vez
+
+
+def test_silencio_som_que_chega_adia_o_aviso():
+    v, r = _vigia()
+    for _ in range(5):
+        r.t += 15
+        v.quadro()
+        assert v.verificar(True) is None
+
+
+def test_silencio_som_volta_depois_do_aviso():
+    v, r = _vigia()
+    r.t += 20
+    assert v.verificar(True) == ch.SILENCIO_AVISAR
+    r.t += 10
+    v.quadro()
+    assert v.verificar(True) == ch.SILENCIO_VOLTOU
+    assert v.verificar(True) is None
+    r.t += 19
+    assert v.verificar(True) is None          # a contagem recomecou
+
+
+def test_silencio_permanecer_cancela_o_encerramento():
+    v, r = _vigia()
+    r.t += 20
+    assert v.verificar(True) == ch.SILENCIO_AVISAR
+    v.permanecer()
+    r.t += 600
+    assert v.verificar(True) is None          # nem avisa nem encerra
+    v.quadro()                                 # o som voltou
+    assert v.verificar(True) is None           # sem aviso de "voltou"
+    r.t += 20
+    assert v.verificar(True) == ch.SILENCIO_AVISAR   # novo silencio
+
+
+def test_silencio_so_conta_em_chamada_e_com_a_opcao_ligada():
+    v, r = _vigia()
+    r.t += 500
+    assert v.verificar(False) is None          # ainda nao conectou
+    r.t += 19
+    assert v.verificar(True) is None           # contagem comeca ao conectar
+    r.t += 1
+    assert v.verificar(True, ligado=False) is None
+    r.t += 500
+    assert v.verificar(True, ligado=False) is None
+
+
+def test_apresentar_silencio_poe_permanecer_primeiro_e_com_foco():
+    c = ch.Chamada("c", "x", "Ana", False, ch.EM_CHAMADA, silencio=True)
+    a = ch.apresentar(c)
+    assert a.botoes[0] == ch.PERMANECER and a.foco == ch.PERMANECER
+    assert ch.DESLIGAR in a.botoes
+    assert "20 segundos" in a.fala and "60 segundos" in a.fala
+    c.silencio = False
+    assert ch.PERMANECER not in ch.apresentar(c).botoes
+    c.silencio, c.grupo = True, True           # grupo nunca avisa
+    assert ch.PERMANECER not in ch.apresentar(c).botoes

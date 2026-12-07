@@ -151,3 +151,26 @@ def test_apagar_tudo_mantem_a_frase(tmp_path):
     st.apagar_tudo()
     assert st.portatil_ligado()
     assert st.senha_guardada("https://a.com/") is None
+
+
+def test_pasta_de_downloads_grava_e_desfaz_no_perfil(tmp_path):
+    import json
+    perfil = str(tmp_path / "perfil")
+    destino = str(tmp_path / "baixados")
+    arq = tmp_path / "perfil" / "EBWebView" / "Default" / "Preferences"
+    arq.parent.mkdir(parents=True)
+    arq.write_text(json.dumps({"outra": 1, "download": {"x": 2}}))
+    assert s.definir_pasta_de_downloads(perfil, destino)
+    p = json.loads(arq.read_text())
+    assert p["outra"] == 1 and p["download"]["x"] == 2
+    assert p["download"]["default_directory"] == destino
+    assert p["download"]["prompt_for_download"] is False
+    assert (tmp_path / "baixados").is_dir()
+    assert s.definir_pasta_de_downloads(perfil, "")
+    p = json.loads(arq.read_text())
+    assert "default_directory" not in p["download"] and p["download"]["x"] == 2
+
+
+def test_pasta_de_downloads_sem_perfil_cria_o_arquivo(tmp_path):
+    assert s.definir_pasta_de_downloads(str(tmp_path), "")
+    assert (tmp_path / "EBWebView" / "Default" / "Preferences").exists()

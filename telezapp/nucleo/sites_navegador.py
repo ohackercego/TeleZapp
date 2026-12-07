@@ -403,3 +403,41 @@ class SitesDoNavegador:
             dados.get(chave, {}).pop(host, None)
         dados.get("exibicao", {}).pop(dominio_do_site(url), None)
         self._gravar(dados)
+
+
+def definir_pasta_de_downloads(pasta_do_perfil, destino):
+    """Grava no perfil do WebView2 a pasta onde ele salva os downloads, sem
+    perguntar a cada arquivo. `destino` vazio: volta ao padrao do Windows.
+    So vale quando o navegador abre de novo (o Edge reescreve o arquivo ao
+    fechar). Devolve True se o arquivo ficou como pedido."""
+    arquivo = os.path.join(pasta_do_perfil, "EBWebView", "Default",
+                           "Preferences")
+    try:
+        os.makedirs(os.path.dirname(arquivo), exist_ok=True)
+        try:
+            with open(arquivo, encoding="utf-8") as f:
+                prefs = json.load(f)
+            if not isinstance(prefs, dict):
+                prefs = {}
+        except (OSError, ValueError):
+            prefs = {}
+        baixar = prefs.setdefault("download", {})
+        salvar = prefs.setdefault("savefile", {})
+        if destino:
+            os.makedirs(destino, exist_ok=True)
+            baixar["default_directory"] = destino
+            baixar["prompt_for_download"] = False
+            salvar["default_directory"] = destino
+        else:
+            for dic, chave in ((baixar, "default_directory"),
+                               (baixar, "prompt_for_download"),
+                               (salvar, "default_directory")):
+                dic.pop(chave, None)
+        temporario = arquivo + ".tmp"
+        with open(temporario, "w", encoding="utf-8") as f:
+            json.dump(prefs, f)
+        os.replace(temporario, arquivo)
+        return True
+    except OSError:
+        log.exception("não consegui gravar a pasta de downloads do navegador")
+        return False

@@ -332,8 +332,17 @@ automáticos): a lista do que falta testar fica na memória do projeto.
   alternativos). Aprendizados: a Groq (Cloudflare) devolve 403, erro 1010, ao
   User-Agent do Python, e a OpenAI devolve 429 `insufficient_quota` sem
   saldo; ambos pareciam "chave recusada". O Enter em mídia é configurável
-  (abrir, baixar ou usar a IA). Fica para depois: arquivos acima de 14 MB
-  (fora vídeo) e perguntas de acompanhamento.
+  (abrir, baixar ou usar a IA). Fica para depois: perguntas de acompanhamento.
+  2026-12-06: o limite de tamanho deixou de ser um número fixo (14 MB). O
+  Fábio era barrado por um limite local; agora vale o que a documentação de
+  cada provedor diz por tipo de mídia (`ia/limites.py`, com fonte e data da
+  conferência) e, onde ela não diz, só o teto de 100 MB (memória). Recusa real
+  do provedor (413, ou 400/422 com texto de tamanho) vira o limite da conta por
+  30 dias (`ia_limites_aprendidos`, fora do backup) e some se um arquivo igual
+  ou maior passar. Nenhum provedor informa o limite por API. Gemini acima de
+  14 MB: envio pela API de arquivos (`ia/gemini_arquivos.py`, resumable, em
+  partes direto do disco, até 2 GB e 50 MB em PDF), apagado logo depois do
+  uso. Sem teste ao vivo.
   2026-10-19: vídeo fora do Gemini vai por quadros (uma grade de 4, 9 ou 12
   quadros com a hora, em uma imagem só, via OpenCV) e a fala é transcrita a
   parte; modo automático escolhido conversa por conversa (voz/áudio e
@@ -513,7 +522,7 @@ no fechamento, por assunto.
   tela"; a fala direta continua sendo do NVDA e isso está dito.
 - **IA**: descrição de vídeo por quadros (uma grade de 4, 9 ou 12 quadros com
   a hora, via OpenCV) para qualquer provedor que veja imagens, com a fala
-  transcrita à parte; o Gemini segue recebendo o vídeo inteiro até 14 MB.
+  transcrita à parte; o Gemini segue recebendo o vídeo inteiro (desde 06/12/2026 até 2 GB, pela API de arquivos).
   Transcrição e descrição automáticas ao receber, **ligadas conversa por
   conversa** (voz/áudio e fotos/figurinhas; vídeo e PDF nunca), sem janelas e
   sem pedir consentimento no automático (o consentimento do provedor é dado

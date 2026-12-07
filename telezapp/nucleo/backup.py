@@ -103,7 +103,8 @@ EXTRAS = ("ia_ordem", "ia_modelos", "ia_url_personalizada",
           "pacote_de_sons", "sons_desativados",
           "sons_de_conversa",
           "atalhos", "lista_conversas", "lista_mensagens", "aviso_nova",
-          "participantes_silenciados", "filtros_personalizados")
+          "participantes_silenciados", "filtros_personalizados",
+          "online_ignorados")
 
 
 def opcoes_do_backup(dados, partes=None):

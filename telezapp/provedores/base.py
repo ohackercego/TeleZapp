@@ -147,9 +147,11 @@ class Provedor(ABC):
 
     ACEITA_CONTATOS = False     # sabe avisar a conta do nome de um contato
 
-    def salvar_contato(self, conversa_id, nome, telefone=""):
+    def salvar_contato(self, conversa_id, nome, telefone="",
+                       na_agenda=False):
         """Avisa a conta do nome dado a este contato, para o proprio servico
-        reconhecer a pessoa. True se foi aceito; False quando o contato
+        reconhecer a pessoa. `na_agenda` pede ao celular que grave tambem na
+        agenda do aparelho. True se foi aceito; False quando o contato
         fica so no TeleZapp."""
         return False
 
@@ -189,6 +191,10 @@ class Provedor(ABC):
     def silenciar_chamada(self, conversa_id, silenciar):
         """Silencia ou reativa o microfone durante a chamada."""
         raise NotImplementedError
+
+    def permanecer_na_chamada(self, conversa_id):
+        """A pessoa escolheu ficar na chamada apesar do silencio do outro
+        lado (so o WhatsApp avisa e encerra por silencio)."""
 
     suporta_gravar = False
 

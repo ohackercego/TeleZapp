@@ -6522,3 +6522,11 @@ def test_presenca_respondida_pelo_endereco_lid_chega_a_conversa(amb):
     e = esperar(amb.fila, ev.Presenca)
     assert (e.conversa_id, e.estado) == (ana, "online")
     assert p._presencas_sem_par == 0
+
+
+def test_contato_com_a_caixa_da_agenda_pede_ao_celular_que_grave(amb):
+    amb.f["Connected"](amb.c, N.Connected())
+    assert amb.p.salvar_contato("5551988887777@s.whatsapp.net", "Ana Maria",
+                                na_agenda=True)
+    acao = amb.c.patches[-1].Mutations[0].Value.contactAction
+    assert acao.saveOnPrimaryAddressbook is True

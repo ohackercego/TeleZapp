@@ -25,6 +25,12 @@ class Midia(NamedTuple):
     mime: str
     dados: bytes
     nome: str
+    uri: str = ""        # arquivo ja enviado ao Gemini (sem `dados`)
+    tamanho: int = 0     # do arquivo, quando `dados` esta vazio
+
+    @property
+    def bytes_totais(self):
+        return self.tamanho or len(self.dados)
 
 
 class Pedido(NamedTuple):
@@ -96,8 +102,6 @@ def _exigir_personalizado(provedor, modelo):
         raise ErroIA("pedido", "Escolha o modelo do provedor personalizado "
                                "em Configurações, Inteligência artificial.")
 _TRANSCRICAO = {"openai": _OPENAI, "groq": _GROQ, "mistral": _MISTRAL}
-# a Groq documenta cerca de 4 MB de imagem em base64 por pedido
-LIMITE_IMAGEM_GROQ = 4_000_000
 
 
 def _b64(midia):
@@ -196,13 +200,18 @@ def montar_pedido(provedor, modelo, chave, midia, instrucoes, pergunta,
                  parte, {"type": "input_text", "text": pergunta}]}],
              "max_output_tokens": tokens})
     if provedor == "gemini":
+        if midia.uri:
+            parte = {"file_data": {"mime_type": midia.mime,
+                                   "file_uri": midia.uri}}
+        else:
+            parte = {"inline_data": {"mime_type": midia.mime,
+                                     "data": _b64(midia)}}
         return Pedido(
             "%s/models/%s:generateContent" % (_GEMINI, modelo),
             {"x-goog-api-key": chave},
             {"systemInstruction": {"parts": [{"text": instrucoes}]},
              "contents": [{"role": "user", "parts": [
-                 {"inline_data": {"mime_type": midia.mime,
-                                  "data": _b64(midia)}},
+                 parte,
                  {"text": pergunta}]}],
              "generationConfig": {"maxOutputTokens": tokens}})
     if provedor == "claude":
@@ -214,9 +223,6 @@ def montar_pedido(provedor, modelo, chave, midia, instrucoes, pergunta,
             {"model": modelo, "max_tokens": tokens, "system": instrucoes,
              "messages": [{"role": "user", "content": [
                  bloco, {"type": "text", "text": pergunta}]}]})
-    if provedor == "groq" and midia.genero in ("imagem", "figurinha") and \
-            len(_b64(midia)) > LIMITE_IMAGEM_GROQ:
-        raise ErroIA("grande", "A imagem é grande demais para a Groq.")
     # Groq, Mistral e OpenRouter falam o dialeto de chat da OpenAI
     if midia.genero == "pdf":
         parte = {"type": "file", "file": {"filename": midia.nome,

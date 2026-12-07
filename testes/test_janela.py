@@ -2567,7 +2567,8 @@ def test_salvar_pessoa_da_conversa(j, monkeypatch):
     from telezapp.interface import contatos
     j.lista_conv.SetSelection(1)
     monkeypatch.setattr(contatos, "dialogo_salvar_pessoa",
-                        lambda pai, contas, nome, tel="": ("Bruno S.", "+5551999998888"))
+                        lambda pai, contas, nome, tel="", com_agenda=False: (
+                            "Bruno S.", "+5551999998888", False))
     j._salvar_pessoa()
     assert j.banco.contatos("t1") == [("t1", "20", "Bruno S.",
                                        "+5551999998888")]
@@ -5638,6 +5639,32 @@ def test_esc_descarta_a_gravacao_do_atalho(j, monkeypatch, tmp_path):
     assert j._gravacao_rapida is None
     assert GravadorFalso.criados[0].cancelado
     assert not [p for p in j.contas.p.pedidos if p[0] == "arquivo"]
+
+
+def test_shift_esc_descarta_quando_a_opcao_pede_e_esc_nao_faz_nada(
+        j, monkeypatch, tmp_path):
+    from telezapp.midia.gravador import MICROFONE
+    _preparar_gravacao_rapida(j, monkeypatch, tmp_path)
+    j.cfg.set("gravar_comando_descartar", "shift_esc")
+    j._gravar_rapido(MICROFONE)
+    j.caixa.SetFocus()
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE))      # Esc sozinho: nada
+    assert j._gravacao_rapida is not None
+    assert not GravadorFalso.criados[0].cancelado
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE, shift=True))
+    assert j._gravacao_rapida is None
+    assert GravadorFalso.criados[0].cancelado
+
+
+def test_com_a_opcao_esc_o_shift_esc_nao_descarta(j, monkeypatch, tmp_path):
+    from telezapp.midia.gravador import MICROFONE
+    _preparar_gravacao_rapida(j, monkeypatch, tmp_path)
+    j._gravar_rapido(MICROFONE)
+    j.caixa.SetFocus()
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE, shift=True))
+    assert j._gravacao_rapida is not None
+    j._char_hook(Tecla(wx_falso.WXK_ESCAPE))
+    assert j._gravacao_rapida is None
 
 
 def test_fechar_a_conversa_descarta_a_gravacao_do_atalho(j, monkeypatch,
