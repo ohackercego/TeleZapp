@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Provedores de IA: pedidos, respostas, erros e o cofre de chaves."""
+import json
+
 import pytest
 
 from telezapp.nucleo.ia import catalogo as cat
@@ -82,10 +84,10 @@ def test_pedido_que_o_provedor_nao_aceita_vira_erro():
     assert e.value.codigo == "nao_aceita"
     with pytest.raises(ErroIA):
         pedido("openai", VIDEO)
+    # o tamanho nao e mais barrado aqui com numero fixo: quem barra e o
+    # limite do provedor (ia/limites.py) e a recusa dele
     grande = Midia("imagem", "image/jpeg", b"x" * 4_000_000, "g.jpg")
-    with pytest.raises(ErroIA) as e:
-        pedido("groq", grande)
-    assert e.value.codigo == "grande"
+    assert pedido("groq", grande).json["model"]
 
 
 def test_leitura_das_respostas_de_cada_provedor():
@@ -712,3 +714,170 @@ def test_bot_tradutor_migra_para_a_lista_de_traducao_e_so_ele():
                            (externos.TRADUCAO,))
     assert novo == {"audio": ["gemini"], "traducao": [externos.TRADUCAO]}
     assert externos.migrar(novo, lambda c: True, (externos.TRADUCAO,)) is None
+
+
+def test_limites_oficiais_por_provedor_e_tipo():
+    from telezapp.nucleo.ia import limites
+    limites.carregar({})
+    mb = limites.MB
+    assert limites.limite("gemini", "video")[0] == 14 * mb
+    assert limites.limite("claude", "figurinha")[0] == 7 * mb
+    assert limites.limite("openai", "audio")[0] == 25 * mb
+    assert limites.limite("groq", "audio")[0] == 100 * mb
+    # sem numero na documentacao: so o teto da memoria
+    valor, origem = limites.limite("openrouter", "pdf")
+    assert valor == limites.TETO and origem == "teto"
+    assert limites.limite("claude", "pdf")[0] == 95 * mb
+    assert limites.limite("openai", "pdf")[1] == "documentação"
+
+
+def test_recusa_do_provedor_vira_limite_e_some_se_um_maior_passa():
+    from telezapp.nucleo.ia import limites
+    guardado = []
+    limites.carregar({}, guardado.append)
+    mb = limites.MB
+    limites.aprender_recusa("groq", "audio", 30 * mb, agora=1000)
+    assert limites.limite("groq", "audio", agora=1001) == (
+        30 * mb - 1, "recusa")
+    assert guardado[-1]["groq|audio"]["bytes"] == 30 * mb
+    # uma recusa maior nao sobe o limite aprendido
+    limites.aprender_recusa("groq", "audio", 50 * mb, agora=1002)
+    assert limites.limite("groq", "audio", agora=1003)[0] == 30 * mb - 1
+    # vale por 30 dias
+    assert limites.limite("groq", "audio",
+                          agora=1000 + limites.VALIDADE_S + 5)[1] == \
+        "documentação"
+    # um arquivo igual ou maior que passou desfaz a anotacao
+    limites.aprender_aceite("groq", "audio", 31 * mb)
+    assert limites.limite("groq", "audio", agora=1004)[0] == 100 * mb
+    # o que foi guardado volta ao reabrir
+    limites.aprender_recusa("claude", "imagem", 6 * mb, agora=2000)
+    limites.carregar(guardado[-1])
+    assert limites.limite("claude", "imagem", agora=2001)[1] == "recusa"
+    limites.carregar({})
+
+
+def test_erro_de_tamanho_do_provedor_e_reconhecido():
+    gemini = ('{"error": {"code": 400, "message": "Request payload size '
+              'exceeds the limit: 20971520 bytes."}}')
+    assert servico._erro_http(400, gemini).codigo == "grande"
+    claude = '{"error": {"message": "image exceeds 10 MB maximum"}}'
+    assert servico._erro_http(400, claude).codigo == "grande"
+    assert servico._erro_http(413, "").codigo == "grande"
+    # outro erro 400 continua sendo do pedido
+    assert servico._erro_http(
+        400, '{"error": {"message": "model not found"}}').codigo == "pedido"
+
+
+def test_recusa_por_tamanho_e_aprendida_ao_executar(tmp_path):
+    from telezapp.nucleo.ia import limites
+    limites.carregar({})
+    arq = tmp_path / "a.png"
+    arq.write_bytes(servico._png_branco(8))
+
+    def recusa(pedido):
+        raise ErroIA("grande", "grande", http=413)
+
+    with pytest.raises(ErroIA):
+        servico.executar("imagem", str(arq), "claude", "K", "m",
+                         enviar=recusa)
+    tamanho = arq.stat().st_size
+    assert limites.recusa_anotada("claude", "imagem") == tamanho
+    # com a recusa anotada, um arquivo desse tamanho nem sai do computador
+    with pytest.raises(ErroIA) as e:
+        servico.carregar_midia(str(arq), "imagem", provedor="claude")
+    assert e.value.codigo == "grande" and "já recusou" in e.value.texto
+    limites.carregar({})
+
+
+def _http_falso(registro, tamanho_ativo_apos=0):
+    """Imita o envio em partes da API de arquivos do Gemini."""
+    estado = {"consultas": 0}
+
+    def http(metodo, url, cab, corpo):
+        registro.append((metodo, url, dict(cab), len(corpo or b"")))
+        if metodo == "POST" and url.endswith("/upload/v1beta/files"):
+            return 200, {"x-goog-upload-url": "https://up.exemplo/x"}, b"{}"
+        if metodo == "POST":
+            if "finalize" in cab["X-Goog-Upload-Command"]:
+                return 200, {}, json.dumps({"file": {
+                    "name": "files/abc", "uri": "https://g/files/abc",
+                    "state": "PROCESSING" if tamanho_ativo_apos else
+                    "ACTIVE"}}).encode()
+            return 200, {}, b""
+        if metodo == "GET":
+            estado["consultas"] += 1
+            ativo = estado["consultas"] >= tamanho_ativo_apos
+            return 200, {}, json.dumps({
+                "name": "files/abc", "uri": "https://g/files/abc",
+                "state": "ACTIVE" if ativo else "PROCESSING"}).encode()
+        return 200, {}, b"{}"
+    return http
+
+
+def test_gemini_sobe_arquivo_em_partes_e_espera_ficar_pronto(tmp_path,
+                                                             monkeypatch):
+    from telezapp.nucleo.ia import gemini_arquivos as ga
+    monkeypatch.setattr(ga, "PARTE", 8)
+    arq = tmp_path / "v.mp4"
+    arq.write_bytes(b"0123456789abcdefghij")      # 20 bytes: 3 partes
+    reg = []
+    nome, uri = ga.subir(str(arq), "video/mp4", "K",
+                         http=_http_falso(reg, tamanho_ativo_apos=2),
+                         dormir=lambda s: None)
+    assert (nome, uri) == ("files/abc", "https://g/files/abc")
+    partes = [r for r in reg if r[0] == "POST" and r[1] == "https://up.exemplo/x"]
+    assert [p[2]["X-Goog-Upload-Offset"] for p in partes] == ["0", "8", "16"]
+    assert [p[2]["X-Goog-Upload-Command"] for p in partes] == [
+        "upload", "upload", "upload, finalize"]
+    assert sum(p[3] for p in partes) == 20
+    inicio = reg[0]
+    assert inicio[2]["X-Goog-Upload-Header-Content-Length"] == "20"
+    assert inicio[2]["x-goog-api-key"] == "K"
+    assert len([r for r in reg if r[0] == "GET"]) == 2
+
+
+def test_gemini_arquivo_que_falha_no_envio_vira_erro_do_provedor(tmp_path):
+    from telezapp.nucleo.ia import gemini_arquivos as ga
+    arq = tmp_path / "v.mp4"
+    arq.write_bytes(b"x" * 10)
+    with pytest.raises(ErroIA) as e:
+        ga.subir(str(arq), "video/mp4", "K",
+                 http=lambda *a: (413, {}, b'{"error":{"message":"too large"}}'))
+    assert e.value.codigo == "grande"
+
+
+def test_gemini_acima_do_pedido_comum_vai_pela_api_de_arquivos(tmp_path,
+                                                               monkeypatch):
+    from telezapp.nucleo.ia import limites
+    limites.carregar({})
+    arq = tmp_path / "v.mp4"
+    arq.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"\0" * (15 * 1024 * 1024))
+    subidos, apagados, pedidos = [], [], []
+    monkeypatch.setattr(servico, "subir_arquivo",
+                        lambda c, m, k: subidos.append((c, m)) or
+                        ("files/abc", "https://g/files/abc"))
+    monkeypatch.setattr(servico.gemini_arquivos, "apagar",
+                        lambda n, k, *a: apagados.append(n))
+
+    def enviar(pedido):
+        pedidos.append(pedido)
+        return {"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}
+
+    r = servico.executar("video", str(arq), "gemini", "K", "m", enviar=enviar)
+    assert r.texto == "ok" and not r.via_quadros
+    assert subidos == [(str(arq), "video/mp4")]
+    parte = pedidos[0].json["contents"][0]["parts"][0]
+    assert parte == {"file_data": {"mime_type": "video/mp4",
+                                   "file_uri": "https://g/files/abc"}}
+    assert apagados == ["files/abc"]      # nao fica 48 horas no Google
+
+
+def test_gemini_pdf_acima_de_50_mb_continua_barrado(tmp_path):
+    from telezapp.nucleo.ia import limites
+    limites.carregar({})
+    arq = tmp_path / "a.pdf"
+    arq.write_bytes(b"%PDF" + b"\0" * (51 * 1024 * 1024))
+    with pytest.raises(ErroIA) as e:
+        servico.carregar_midia(str(arq), "pdf", provedor="gemini")
+    assert e.value.codigo == "grande"

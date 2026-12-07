@@ -6,6 +6,7 @@ import json
 import logging
 import mimetypes
 import os
+import re
 import struct
 import urllib.error
 import urllib.request
@@ -15,6 +16,8 @@ from dataclasses import dataclass
 from telezapp import VERSAO
 
 from telezapp.nucleo.ia import catalogo as cat
+from telezapp.nucleo.ia import gemini_arquivos
+from telezapp.nucleo.ia import limites
 from telezapp.nucleo.ia import prompts
 from telezapp.nucleo.ia import provedores as prov
 from telezapp.nucleo.ia import video as quadros_de_video
@@ -23,6 +26,7 @@ from telezapp.nucleo.ia.provedores import ErroIA, Midia
 log = logging.getLogger("telezapp.ia")
 
 TEMPO_LIMITE = 180
+subir_arquivo = gemini_arquivos.subir     # os testes trocam por um falso
 
 def _png_branco(lado):
     """Um PNG branco de lado x lado pixels (pequeno, para testar chave e
@@ -89,15 +93,23 @@ def carregar_midia(caminho, genero, mime=None, provedor=""):
                                 "mídia antes.")
     if tamanho == 0:
         raise ErroIA("arquivo", "O arquivo está vazio.")
-    limite = cat.limite_bytes(genero, provedor)
+    if provedor in cat.PROVEDORES or provedor == "meta":
+        limite, origem = limites.limite(provedor, genero)
+    else:
+        limite, origem = cat.limite_bytes(genero, provedor), ""
+    if tamanho > limite and provedor == "gemini":
+        # passou do pedido comum: o Gemini recebe pela API de arquivos
+        limite, origem = limites.limite(limites.ARQUIVOS_GEMINI, genero)
+        if tamanho <= limite:
+            with open(caminho, "rb") as f:
+                inicio = f.read(16)
+            return Midia(genero, mime or _mime(caminho, inicio, genero), b"",
+                         os.path.basename(caminho), tamanho=tamanho)
     if tamanho > limite:
-        raise ErroIA("grande", "O arquivo tem %.1f MB e o limite para "
-                               "enviar a %s é %d MB." % (
-                                   tamanho / 1048576,
-                                   cat.PROVEDORES[provedor].nome
-                                   if provedor in cat.PROVEDORES
-                                   else "este provedor",
-                                   limite // 1048576))
+        raise ErroIA("grande", limites.texto_de_limite(
+            tamanho, limite, origem,
+            cat.PROVEDORES[provedor].nome if provedor in cat.PROVEDORES
+            else "este provedor"))
     with open(caminho, "rb") as f:
         dados = f.read()
     return Midia(genero, mime or _mime(caminho, dados, genero), dados,
@@ -155,6 +167,17 @@ def _motivo(detalhe):
     return (": " + msg[:220] + ("..." if len(msg) > 220 else "") + ".")         if msg else "."
 
 
+_DIZ_TAMANHO = re.compile(
+    r"too (large|big)|request_too_large|payload size|size limit|file size"
+    r"|exceeds?\b.{0,30}\b(maximum|max|limit|size|allowed)"
+    r"|(maximum|max)\w* (content |file |request |image )?size")
+
+
+def _diz_tamanho(texto):
+    """A mensagem de erro do provedor reclama do tamanho do arquivo?"""
+    return bool(_DIZ_TAMANHO.search(texto))
+
+
 def _erro_http(codigo, detalhe=""):
     texto = detalhe.lower()
     motivo = _motivo(detalhe)
@@ -175,9 +198,9 @@ def _erro_http(codigo, detalhe=""):
         return ErroIA("limite", "O provedor limitou o uso (muitos pedidos em "
                                 "pouco tempo)%s Tente de novo daqui a "
                                 "pouco." % motivo)
-    if codigo == 413:
+    if codigo == 413 or (codigo in (400, 422) and _diz_tamanho(texto)):
         return ErroIA("grande", "O arquivo é grande demais para este "
-                                "provedor.")
+                                "provedor%s" % motivo, http=codigo)
     if codigo in (400, 404, 422):
         return ErroIA("pedido", "O provedor não aceitou o pedido (erro %d)%s "
                                 "Confira o modelo escolhido." % (
@@ -214,6 +237,27 @@ def executar(genero, caminho, provedor, chave, modelo, perfil="medio",
         midia = carregar_midia(caminho, genero, mime, provedor)
         instrucoes = prompts.instrucoes(genero, perfil)
         pergunta = prompts.primeira_pergunta(genero)
+    nome_no_gemini = ""
+    if midia.tamanho and not midia.uri:
+        # grande demais para ir dentro do pedido: sobe antes (Gemini)
+        try:
+            nome_no_gemini, uri = subir_arquivo(caminho, midia.mime, chave)
+        except ErroIA as e:
+            if e.codigo == "grande":
+                limites.aprender_recusa(limites.ARQUIVOS_GEMINI, midia.genero,
+                                        midia.tamanho)
+            raise
+        midia = midia._replace(uri=uri)
+    try:
+        return _tentar_modelos(provedor, chave, modelo, midia, instrucoes,
+                               pergunta, perfil, enviar, genero, quadros)
+    finally:
+        if nome_no_gemini:
+            gemini_arquivos.apagar(nome_no_gemini, chave)
+
+
+def _tentar_modelos(provedor, chave, modelo, midia, instrucoes, pergunta,
+                    perfil, enviar, genero, quadros):
     modelos = [modelo] if isinstance(modelo, str) else list(modelo)
     for i, atual in enumerate(modelos):
         pedido = prov.montar_pedido(provedor, atual, chave, midia,
@@ -229,10 +273,18 @@ def executar(genero, caminho, provedor, chave, modelo, perfil="medio",
                 log.info("modelo %s recusado (%s, erro %s); tentando o "
                          "próximo", atual, e.codigo, e.http or "-")
                 continue
+            if e.codigo == "grande":
+                # o provedor recusou pelo tamanho: o limite dele e esse
+                limites.aprender_recusa(
+                    limites.ARQUIVOS_GEMINI if midia.uri else provedor,
+                    midia.genero, midia.bytes_totais)
             if e.http:
                 log.info("%s falhou no modelo %s: erro %s, %s", provedor,
                          atual, e.http, e.texto[:200])
             raise
+        limites.aprender_aceite(
+            limites.ARQUIVOS_GEMINI if midia.uri else provedor,
+            midia.genero, midia.bytes_totais)
         return Resultado(texto, cat.PROVEDORES[provedor].nome, atual,
                          bool(quadros))
 
@@ -250,7 +302,11 @@ def _video_inteiro(provedor, caminho):
         tamanho = os.path.getsize(caminho)
     except OSError:
         return True      # o erro do arquivo sai em carregar_midia
-    return cat.video_nativo(provedor) and         tamanho <= cat.LIMITE_BYTES["video"]
+    maior = limites.limite(provedor, "video")[0]
+    if provedor == "gemini":      # acima do pedido comum, pela API de arquivos
+        maior = max(maior, limites.limite(limites.ARQUIVOS_GEMINI,
+                                          "video")[0])
+    return cat.video_nativo(provedor) and tamanho <= maior
 
 
 def executar_em_ordem(genero, caminho, ordem, chave_de, modelos, perfil,

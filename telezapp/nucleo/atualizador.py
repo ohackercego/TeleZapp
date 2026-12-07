@@ -5,7 +5,9 @@ o SHA-256, extrai ao lado da pasta do programa e, depois que o programa
 fecha, um script troca a pasta e abre a versao nova. A pasta `dados`, a marca
 de instalado e a da tela de boas-vindas passam para a pasta nova. Sem
 wxPython."""
+import gzip
 import hashlib
+import json
 import logging
 import os
 import re
@@ -14,6 +16,7 @@ import subprocess
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
 
 from telezapp import NOME, VERSAO
 from telezapp.nucleo.atualizacao import (abrir_url, falha_de_certificado,
@@ -152,6 +155,155 @@ def extrair(arquivo_zip, pasta, progresso=None, programa=None):
         lista = pm.ler_lista(programa)
         if lista is not None:
             pm.podar(nova, lista)
+    return nova
+
+
+class UsarZip(Exception):
+    """A atualizacao so do que mudou nao e possivel; vale o zip inteiro."""
+
+
+def _sha_do_arquivo(caminho):
+    h = hashlib.sha256()
+    with open(caminho, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def _caminho_seguro(base, rel):
+    """`rel` (com `/`) dentro de `base`, ou None."""
+    partes = rel.split("/")
+    if (not rel or rel.startswith(("/", "\\")) or ":" in rel
+            or any(p in ("", ".", "..") for p in partes)):
+        return None
+    alvo = os.path.realpath(os.path.join(base, *partes))
+    raiz = os.path.realpath(base)
+    return alvo if alvo.startswith(raiz + os.sep) else None
+
+
+def url_do_arquivo(tag, sha):
+    from telezapp.nucleo.atualizacao import REPO
+    return "https://github.com/%s/releases/download/%s/%s.gz" % (
+        REPO, tag, sha)
+
+
+def baixar_diferencas(lanc, pasta, programa, progresso=None, preparando=None,
+                      abrir=_abrir, cancelado=None):
+    """Monta a pasta nova baixando so os arquivos que mudaram: os iguais aos
+    da pasta em uso (`programa`) sao copiados, e os modulos que a pessoa nao
+    instalou nem entram. `progresso(feito, total)` conta bytes baixados;
+    `preparando(feito, total)`, arquivos copiados. Devolve a pasta TeleZapp
+    montada. Levanta UsarZip se nao der (o chamador baixa o zip inteiro) e
+    ErroAtualizacao se a pessoa cancelou."""
+    from telezapp.nucleo import pacote_de_modulos as pm
+    if not lanc.url_arquivos or not _url_ok(lanc.url_arquivos):
+        raise UsarZip("sem lista de arquivos")
+    try:
+        with abrir(lanc.url_arquivos) as r:
+            dados = json.loads(r.read(16 << 20).decode("utf-8"))
+        arquivos = dados["arquivos"]
+        if not isinstance(arquivos, dict) or not arquivos:
+            raise ValueError("lista vazia")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise UsarZip("lista de arquivos ilegível: %s" % e)
+    shutil.rmtree(pasta, ignore_errors=True)
+    nova = os.path.join(pasta, "TeleZapp")
+    os.makedirs(nova)
+
+    def checar():
+        if cancelado is not None and cancelado():
+            raise ErroAtualizacao("Atualização cancelada.")
+
+    def igual_local(rel, info):
+        local = _caminho_seguro(programa, rel)
+        try:
+            return bool(local) and os.path.isfile(local) and \
+                os.path.getsize(local) == int(info["tamanho"]) and \
+                _sha_do_arquivo(local) == info["sha256"]
+        except (OSError, KeyError, ValueError, TypeError):
+            return False
+
+    def baixar_um(rel, info, ja=0, total=0):
+        tag = info.get("tag")
+        if not tag or not re.fullmatch(r"[0-9A-Za-z._-]+", str(tag)):
+            raise UsarZip("sem cópia de %s" % rel)
+        destino = _caminho_seguro(nova, rel)
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        parcial = destino + ".gz.part"
+        url = url_do_arquivo(tag, info["sha256"])
+        feito = ja
+        try:
+            with abrir(url) as r, open(parcial, "wb") as f:
+                for bloco in iter(lambda: r.read(1 << 20), b""):
+                    checar()
+                    f.write(bloco)
+                    feito += len(bloco)
+                    if progresso:
+                        progresso(feito, total)
+            h = hashlib.sha256()
+            with gzip.open(parcial, "rb") as g, open(destino, "wb") as f:
+                for bloco in iter(lambda: g.read(1 << 20), b""):
+                    h.update(bloco)
+                    f.write(bloco)
+        except ErroAtualizacao:
+            raise
+        except (OSError, EOFError, zlib.error) as e:
+            raise UsarZip("não baixou %s: %s" % (rel, e))
+        finally:
+            try:
+                os.remove(parcial)
+            except OSError:
+                pass
+        if h.hexdigest() != info["sha256"]:
+            raise UsarZip("%s não confere" % rel)
+        return feito
+
+    try:
+        # a lista de modulos primeiro: ela diz o que nao entra
+        info = arquivos.get(pm.MANIFESTO)
+        if info is None:
+            raise UsarZip("sem %s" % pm.MANIFESTO)
+        if not igual_local(pm.MANIFESTO, info):
+            baixar_um(pm.MANIFESTO, info)
+        else:
+            shutil.copy2(os.path.join(programa, pm.MANIFESTO),
+                         os.path.join(nova, pm.MANIFESTO))
+        lista = pm.ler_lista(programa)
+        pular = set() if lista is None else pm.arquivos_a_pular(
+            pm.ler_manifesto(nova), lista)
+        copiar, baixar = [], []
+        for rel, info in arquivos.items():
+            checar()
+            if (rel == pm.MANIFESTO or rel in pular
+                    or rel.split("/")[0] in MANTER
+                    or _caminho_seguro(nova, rel) is None):
+                continue
+            (copiar if igual_local(rel, info) else baixar).append((rel, info))
+        total = sum(int(i.get("gz") or i.get("tamanho") or 0)
+                    for _, i in baixar)
+        if lanc.tamanho and total >= lanc.tamanho * 0.8:
+            raise UsarZip("quase tudo mudou")
+        feito = 0
+        for rel, info in baixar:
+            feito = baixar_um(rel, info, feito, total)
+        for i, (rel, _) in enumerate(copiar, 1):
+            checar()
+            destino = _caminho_seguro(nova, rel)
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            shutil.copy2(os.path.join(programa, *rel.split("/")), destino)
+            if preparando:
+                preparando(i, len(copiar))
+    except (ErroAtualizacao, UsarZip):
+        shutil.rmtree(pasta, ignore_errors=True)
+        raise
+    except Exception as e:
+        shutil.rmtree(pasta, ignore_errors=True)
+        raise UsarZip("falhou: %s" % e)
+    if not os.path.isfile(os.path.join(nova, EXE)):
+        shutil.rmtree(pasta, ignore_errors=True)
+        raise UsarZip("sem %s" % EXE)
+    log.info("atualização só do que mudou: %d baixado(s), %d copiado(s)",
+             len(baixar), len(copiar))
     return nova
 
 

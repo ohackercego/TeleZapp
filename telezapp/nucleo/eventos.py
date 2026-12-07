@@ -274,6 +274,9 @@ class EstadoChamada:
     # gravar a chamada: se a conta sabe e se esta gravando agora
     suporta_gravar: bool = False
     gravando: bool = False
+    # o outro lado ficou sem mandar som por tempo demais (avisa e, se nada for
+    # feito, a chamada e encerrada)
+    silencio: bool = False
 
 
 @dataclass

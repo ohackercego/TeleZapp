@@ -71,6 +71,8 @@ class DialogoChamada(wx.Dialog):
         self.b_recusar = wx.Button(self, wx.ID_ANY, "&Recusar")
         self.b_desligar = wx.Button(self, wx.ID_ANY, "&Desligar")
         self.b_fechar = wx.Button(self, wx.ID_ANY, "&Fechar")
+        self.b_permanecer = wx.Button(self, wx.ID_ANY,
+                                      "&Permanecer na chamada")
         self.b_camera = wx.Button(self, wx.ID_ANY, "Ligar a &câmera")
         self.b_tela = wx.Button(self, wx.ID_ANY, "Compartilhar a &tela")
         self.b_som_pc = wx.Button(self, wx.ID_ANY,
@@ -89,7 +91,8 @@ class DialogoChamada(wx.Dialog):
             ch.CAMERA: self.b_camera, ch.TELA: self.b_tela,
             ch.SOM_PC: self.b_som_pc,
             ch.TEMPO: self.b_tempo, ch.RECUSAR: self.b_recusar,
-            ch.DESLIGAR: self.b_desligar, ch.FECHAR: self.b_fechar}
+            ch.DESLIGAR: self.b_desligar, ch.FECHAR: self.b_fechar,
+            ch.PERMANECER: self.b_permanecer}
         self.vista = None               # VistaVideo, criada com o 1o quadro
         self.cameras = list(cameras)
         self.rot_camera = wx.StaticText(self, label="Câ&mera:")
@@ -186,6 +189,10 @@ class DialogoChamada(wx.Dialog):
             wx.EVT_BUTTON,
             lambda e: acoes["adicionar"]() if "adicionar" in acoes else None)
         self.b_tempo.Bind(wx.EVT_BUTTON, lambda e: acoes["tempo"]())
+        self.b_permanecer.Bind(
+            wx.EVT_BUTTON,
+            lambda e: acoes["permanecer"]() if "permanecer" in acoes
+            else None)
         self.b_fechar.Bind(wx.EVT_BUTTON, lambda e: self.fechar())
         self.b_ocultar.Bind(wx.EVT_BUTTON, lambda e: self.ocultar())
         self.escolha_mic.Bind(wx.EVT_CHOICE, self._dispositivo)
@@ -258,8 +265,9 @@ class DialogoChamada(wx.Dialog):
             w.Show(mostrar_disp)
         self.Layout()
         self.Fit()
-        mudou_o_estado = c.estado != self._estado_mostrado
-        self._estado_mostrado = c.estado
+        # o aviso de silencio tambem leva o foco ao botao Permanecer
+        mudou_o_estado = (c.estado, c.silencio) != self._estado_mostrado
+        self._estado_mostrado = (c.estado, c.silencio)
         nosso = any(foco_antes is x for x in self._controles_com_foco())
         if not mudou_o_estado and nosso and foco_antes.IsShown()                 and foco_antes.IsEnabled():
             foco_antes.SetFocus()

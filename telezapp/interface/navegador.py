@@ -238,6 +238,9 @@ class JanelaNavegador(wx.Frame):
         self._perguntando = False
         self._frase_recusada = False
         os.environ["WEBVIEW2_USER_DATA_FOLDER"] = config.pasta("webview")
+        sites.definir_pasta_de_downloads(
+            os.environ["WEBVIEW2_USER_DATA_FOLDER"],
+            str(config.Config().get("navegador_pasta_downloads") or "").strip())
         painel = wx.Panel(self)
         self.web = webview.WebView.New(painel, backend=webview.WebViewBackendEdge)
         self.web.AddScriptMessageHandler(MANIPULADOR)

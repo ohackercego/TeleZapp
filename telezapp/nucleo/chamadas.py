@@ -36,6 +36,7 @@ ATENDER, RECUSAR, DESLIGAR, SILENCIAR, TEMPO, FECHAR, CAMERA = (
 ADICIONAR = "adicionar"        # convidar mais gente (WhatsApp, experimental)
 GRAVAR = "gravar"              # gravar a chamada (as duas vozes)
 ATENDER_GRAVAR = "atender_gravar"   # atender ja gravando
+PERMANECER = "permanecer"      # ficar na chamada apesar do silencio do outro lado
 
 # Estados de quem esta numa chamada em grupo (os do WhatsApp)
 CONECTADO, CONVIDADO, TOCANDO_PARA = "connected", "invited", "ringing"
@@ -169,6 +170,7 @@ class Chamada:
     por_link: bool = False          # entrou por um link (grupo com video)
     suporta_gravar: bool = False    # a conta sabe gravar a chamada
     gravando: bool = False          # a chamada esta sendo gravada
+    silencio: bool = False          # o outro lado esta mudo ha tempo demais
     _agora: object = field(default=time.monotonic, repr=False)
 
     @property
@@ -411,6 +413,12 @@ def apresentar(c):
         if c.suporta_video:
             botoes.append(CAMERA)
         botoes = tuple(botoes + [TEMPO, DESLIGAR])
+        if c.silencio and not c.grupo:
+            return Apresentacao(
+                "Sem áudio de %s" % quem,
+                texto_do_silencio(c.nome) + mudo,
+                texto_do_silencio(c.nome),
+                (PERMANECER,) + botoes, PERMANECER, "conectado")
         if c.grupo:
             quantos = " " + texto_dos_participantes(c)
             return Apresentacao(
@@ -434,6 +442,80 @@ ATRASO_DA_FALA_AO_ATENDER_MS = 400
 INTERVALO_DO_LEMBRETE_MS = 4000
 LEMBRETES_AO_CONECTAR = 2
 FALA_AINDA_CONECTANDO = "Ainda estabelecendo a comunicação."
+
+
+# Silencio do outro lado: depois de AVISO s sem nenhum quadro de som, avisa;
+# se a pessoa nao tocar em "Permanecer na chamada" em ESPERA s, encerra.
+SILENCIO_AVISO_S = 20
+SILENCIO_ESPERA_S = 60
+SILENCIO_AVISAR, SILENCIO_VOLTOU, SILENCIO_ENCERRAR = (
+    "avisar", "voltou", "encerrar")
+
+
+def texto_do_silencio(nome):
+    return ("Sem áudio de %s há %d segundos. Se nada for feito, a chamada "
+            "será encerrada em %d segundos. Toque em Permanecer na "
+            "chamada para continuar." % (_quem(nome), SILENCIO_AVISO_S,
+                                         SILENCIO_ESPERA_S))
+
+
+FALA_AUDIO_VOLTOU = "O áudio voltou."
+FALA_PERMANECENDO = "Permanecendo na chamada."
+SILENCIO_ENCERROU = ("A chamada foi encerrada porque o áudio do outro lado "
+                     "ficou em silêncio e você não escolheu permanecer.")
+
+
+class VigiaDeSilencio:
+    """Decide, a partir do instante do ultimo quadro de som do outro lado, se
+    e hora de avisar, de dizer que o som voltou ou de encerrar. Sem threads
+    nem wx: quem chama avisa cada quadro (`quadro`) e pergunta de tempos em
+    tempos (`verificar`)."""
+
+    def __init__(self, aviso_s=SILENCIO_AVISO_S, espera_s=SILENCIO_ESPERA_S,
+                 agora=time.monotonic):
+        self.aviso_s, self.espera_s, self._agora = aviso_s, espera_s, agora
+        self._ultimo = agora()
+        self._avisado_em = None
+        self._ciente = False        # a pessoa escolheu permanecer
+        self._voltou = False
+        self._encerrando = False
+
+    def quadro(self):
+        self._ultimo = self._agora()
+        self._ciente = False
+        if self._avisado_em is not None:
+            self._voltou = True
+
+    def permanecer(self):
+        """Escolheu ficar: so avisa de novo depois que o som voltar e sumir."""
+        self._ciente = True
+        self._avisado_em = None
+        self._voltou = False
+
+    def verificar(self, ativa, ligado=True):
+        """None, ou SILENCIO_AVISAR / SILENCIO_VOLTOU / SILENCIO_ENCERRAR.
+        `ativa`: so conta em chamada conectada; `ligado`: a opcao."""
+        agora = self._agora()
+        if not ativa or not ligado:
+            self._ultimo = agora
+            self._avisado_em = None
+            self._ciente = self._voltou = False
+            return None
+        if self._voltou:
+            self._voltou = False
+            self._avisado_em = None
+            return SILENCIO_VOLTOU
+        if self._ciente or self._encerrando:
+            return None
+        if self._avisado_em is None:
+            if agora - self._ultimo >= self.aviso_s:
+                self._avisado_em = agora
+                return SILENCIO_AVISAR
+            return None
+        if agora - self._avisado_em >= self.espera_s:
+            self._encerrando = True
+            return SILENCIO_ENCERRAR
+        return None
 
 
 def rotulo_silenciar(mudo):

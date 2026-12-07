@@ -841,7 +841,9 @@ O texto fica guardado na mensagem. A linha mostra o começo; Ver a transcrição
 
 A descrição de PDF mantém a ordem da leitura e põe, no lugar de cada imagem, gráfico ou tabela, uma descrição entre colchetes.
 
-Vídeos: o Gemini recebe o vídeo inteiro, até 14 MB. Os outros provedores recebem uma imagem com quadros espalhados pelo vídeo, cada um com a hora, e a fala é transcrita à parte pelos provedores da transcrição, sob o título "Fala no vídeo".
+Tamanho dos arquivos: o TeleZapp só barra um arquivo que passa do limite que a documentação de cada provedor informa para aquele tipo de mídia. Se o provedor recusar um arquivo por tamanho, o TeleZapp anota esse tamanho como limite da sua conta por 30 dias; se depois um arquivo igual ou maior passar, a anotação some. Arquivo grande demais para um provedor segue para o próximo da ordem. Acima de 14 MB o Gemini recebe o arquivo por envio separado, até 2 GB (50 MB em PDF), e o TeleZapp o apaga lá logo depois de usar.
+
+Vídeos: o Gemini recebe o vídeo inteiro, até 2 GB. Os outros provedores recebem uma imagem com quadros espalhados pelo vídeo, cada um com a hora, e a fala é transcrita à parte pelos provedores da transcrição, sob o título "Fala no vídeo".
 
 Transcrição e descrição automáticas: no menu de contexto de uma conversa, "Ligar a transcrição e descrição automáticas". Nas conversas ligadas, voz, áudios, fotos e figurinhas que chegarem são transcritos ou descritos sozinhos; duas opções em Configurações, Inteligência artificial, escolhem o que vale. Antes, use a ação uma vez no menu de uma mensagem para autorizar cada provedor.
 

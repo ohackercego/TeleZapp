@@ -18,10 +18,11 @@ GRUPOS = {
         "gravar_som_com_microfone", "gravar_microfone_estereo",
         "gravar_som_estereo", "qualidade_gravacao_mono",
         "qualidade_gravacao_estereo", "volume_gravacao",
-        "calar_avisos_ao_gravar"},
+        "calar_avisos_ao_gravar", "gravar_comando_descartar"},
     ("Mídias", "Chamadas de voz e vídeo"): {
         "chamada_eco", "chamada_ruido", "video_camera_ao_atender",
-        "chamada_retornar_sem_audio", "chamada_retorno",
+        "chamada_retornar_sem_audio", "chamada_avisar_silencio",
+        "chamada_retorno",
         "chamada_janela_ao_tocar", "avisar_chamadas_whatsapp",
         "calar_avisos_em_chamada"},
     ("Mídias", "Download de mídias"): {
@@ -89,7 +90,8 @@ def test_navegador_interno_tem_botao_proprio_com_a_frase(
         tmp_path, monkeypatch):
     mod = _modelo(tmp_path, monkeypatch)
     assert "Navegador interno" in mod.grupos("Interface")
-    chaves = {"abrir_links_em", "navegador_lembrar_sites"}
+    chaves = {"abrir_links_em", "navegador_lembrar_sites",
+              "navegador_pasta_downloads"}
     assert {o.chave for o in mod.opcoes_do_grupo(
         "Interface", "Navegador interno")} == chaves
     assert not (chaves & {o.chave for o in mod.opcoes("Interface")})
@@ -112,3 +114,31 @@ def test_navegador_interno_tem_botao_proprio_com_a_frase(
     dlg._ao_marcar(opcao, caixa)
     assert perguntas == [dlg]
     assert mod.valor("navegador_lembrar_sites") is False
+
+
+def test_navegador_interno_tem_campo_da_pasta_de_downloads(
+        tmp_path, monkeypatch):
+    mod = _modelo(tmp_path, monkeypatch)
+    pai = types.SimpleNamespace(modelo=mod, fala=None, _espera=None)
+    dlg = ui.DialogoGrupoOpcoes(
+        pai, "Navegador interno",
+        mod.opcoes_do_grupo("Interface", "Navegador interno"))
+    campo = dlg.caixas["navegador_pasta_downloads"]
+    assert isinstance(campo, wx_falso.TextCtrl)
+    assert not isinstance(campo, wx_falso.CheckBox)
+    # o texto digitado vira o valor da opcao (pendente na janela principal)
+    campo.SetValue(" C:/Baixados ")
+    campo.ligacoes[wx_falso.EVT_TEXT](None)
+    assert mod.valor("navegador_pasta_downloads") == "C:/Baixados"
+
+
+def test_dialogo_de_contato_tem_a_caixa_da_agenda_so_quando_pedida():
+    from telezapp.interface import contatos
+    sem = contatos.DialogoContato(None, "Salvar contato", [("c", "WhatsApp")])
+    assert sem.agenda is None and sem.na_agenda() is False
+    com = contatos.DialogoContato(None, "Salvar contato", [("c", "WhatsApp")],
+                                  com_agenda=True)
+    assert isinstance(com.agenda, wx_falso.CheckBox)
+    assert com.na_agenda() is False
+    com.agenda.SetValue(True)
+    assert com.na_agenda() is True

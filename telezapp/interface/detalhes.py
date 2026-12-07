@@ -17,6 +17,7 @@ from telezapp.acessibilidade.fala import bipe
 from telezapp.interface import dialogos
 from telezapp.nucleo import detalhes as det
 from telezapp.nucleo import modelos as m
+from telezapp.nucleo import online as online_nucleo
 from telezapp.nucleo import pacotes_de_som
 from telezapp.nucleo import silenciados
 
@@ -974,6 +975,13 @@ class ControleDetalhes:
                 botoes.append(("&Descrever a foto do contato",
                                self.descrever_foto))
             botoes.append(("&Grupos em comum", self.em_comum))
+            if getattr(self.prov, "PRESENCA_DE_CONTATOS", False):
+                fora = online_nucleo.ignorada(
+                    self.jan.cfg.get("online_ignorados"), conv.chave)
+                botoes.append(("Voltar a &rastrear em Contatos online"
+                               if fora else
+                               "Não &rastrear em Contatos online",
+                               self.alternar_online))
             if getattr(self.prov, "LISTA_GRUPOS_ADMIN", False):
                 botoes.append(("&Adicionar a um grupo...",
                                self.adicionar_a_grupo))
@@ -1094,6 +1102,27 @@ class ControleDetalhes:
             dlg.ShowModal()
         finally:
             dlg.Destroy()
+        self.dlg.definir(self._linhas() if self.dados is not None
+                         else self._linhas_locais(), self._botoes())
+
+    def alternar_online(self):
+        """Liga ou desliga o rastreamento desta pessoa na funcao Contatos
+        online. Nao mexe no status de presenca do titulo da janela."""
+        jan, chave = self.jan, self.conv.chave
+        nova = online_nucleo.alternar_ignorada(
+            jan.cfg.get("online_ignorados"), chave)
+        jan.cfg.set("online_ignorados", nova)
+        fora = online_nucleo.ignorada(nova, chave)
+        if fora and jan.online.estado(chave) is not None:
+            jan.online.mudar(chave, "offline", 0.0)
+            jan._online_set = frozenset(jan.online.online())
+            if jan._online_atual():
+                jan._refazer_lista_online()
+        jan.fala.falar("%s não será mais rastreado em Contatos online." %
+                       self.conv.nome if fora else
+                       "%s voltou a ser rastreado em Contatos online. Vale "
+                       "na próxima verificação." % self.conv.nome,
+                       interromper=True)
         self.dlg.definir(self._linhas() if self.dados is not None
                          else self._linhas_locais(), self._botoes())
 

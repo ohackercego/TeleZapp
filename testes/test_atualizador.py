@@ -4,6 +4,7 @@
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import time
 import zipfile
@@ -177,3 +178,184 @@ def test_script_avisa_quando_desiste_e_a_abertura_consome_o_aviso(tmp_path):
         f.write("falhou")
     assert au.troca_falhou(prog)
     assert not au.troca_falhou(prog)
+
+
+# ---------------------------------------------------- so o que mudou
+import gzip  # noqa: E402
+import json  # noqa: E402
+import sys  # noqa: E402
+
+SHA = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+
+
+def _cenario(tmp_path, local, novo, tags):
+    """`local`/`novo`: {caminho: bytes}; `tags`: {caminho: tag ou None}."""
+    programa = tmp_path / "TeleZapp"
+    for rel, dados in local.items():
+        alvo = programa / rel
+        alvo.parent.mkdir(parents=True, exist_ok=True)
+        alvo.write_bytes(dados)
+    arquivos, nuvem = {}, {}
+    for rel, dados in novo.items():
+        arquivos[rel] = {"sha256": SHA(dados), "tamanho": len(dados),
+                         "gz": len(gzip.compress(dados)),
+                         "tag": tags.get(rel)}
+        nuvem[au.url_do_arquivo(tags.get(rel) or "x", SHA(dados))] = \
+            gzip.compress(dados)
+    lista = json.dumps({"versao": "2026.12.7.0",
+                        "arquivos": arquivos}).encode()
+    pedidos = []
+
+    def abrir(url, tempo=30):
+        pedidos.append(url)
+        if url.endswith("arquivos.json"):
+            return Resp(lista)
+        if url in nuvem:
+            return Resp(nuvem[url])
+        raise OSError("404 " + url)
+    lanc = _lanc("2026.12.7.0")
+    lanc.url_arquivos = "https://github.com/x/arquivos.json"
+    lanc.tamanho = 10_000_000
+    return str(programa), lanc, abrir, pedidos
+
+
+def test_baixa_so_o_que_mudou_e_copia_o_resto(tmp_path):
+    mod = json.dumps({"modulos": []}).encode()
+    local = {"TeleZapp.exe": b"velho", "_internal/a.dll": b"igual",
+             "_internal/b.dll": b"velha", "modulos.json": mod,
+             "dados/x.db": b"nao-entra"}
+    novo = {"TeleZapp.exe": b"novo", "_internal/a.dll": b"igual",
+            "_internal/b.dll": b"nova", "_internal/c.dll": b"c",
+            "modulos.json": mod}
+    tags = {"TeleZapp.exe": "2026.12.7.0", "_internal/b.dll": "2026.12.6.0",
+            "_internal/c.dll": "2026.12.7.0"}
+    programa, lanc, abrir, pedidos = _cenario(tmp_path, local, novo, tags)
+    feitos = []
+    nova = au.baixar_diferencas(
+        lanc, str(tmp_path / "espera"), programa,
+        lambda f, t: feitos.append((f, t)), abrir=abrir)
+    for rel, dados in novo.items():
+        assert (open(os.path.join(nova, *rel.split("/")), "rb").read()
+                == dados)
+    assert not os.path.exists(os.path.join(nova, "dados"))
+    baixados = [p for p in pedidos if p.endswith(".gz")]
+    assert len(baixados) == 3             # exe, b.dll, c.dll; a.dll copiada
+    assert any("/2026.12.6.0/" in p for p in baixados)
+    assert feitos and feitos[-1][0] == feitos[-1][1]
+
+
+def test_sem_copia_na_nuvem_ou_sem_lista_usa_o_zip(tmp_path):
+    mod = json.dumps({"modulos": []}).encode()
+    novo = {"TeleZapp.exe": b"novo", "modulos.json": mod}
+    programa, lanc, abrir, _ = _cenario(
+        tmp_path, {"modulos.json": mod}, novo, {})      # tag null no exe
+    with pytest.raises(au.UsarZip):
+        au.baixar_diferencas(lanc, str(tmp_path / "e"), programa, abrir=abrir)
+    assert not os.path.exists(str(tmp_path / "e"))
+    lanc.url_arquivos = ""
+    with pytest.raises(au.UsarZip):
+        au.baixar_diferencas(lanc, str(tmp_path / "e"), programa, abrir=abrir)
+
+
+def test_copia_que_nao_confere_cai_no_zip(tmp_path):
+    mod = json.dumps({"modulos": []}).encode()
+    novo = {"TeleZapp.exe": b"novo", "modulos.json": mod}
+    programa, lanc, abrir, _ = _cenario(
+        tmp_path, {"modulos.json": mod}, novo, {"TeleZapp.exe": "t"})
+    ruim = abrir
+
+    def abrir_ruim(url, tempo=30):
+        if url.endswith(".gz") and "/t/" in url:
+            return Resp(gzip.compress(b"adulterado"))
+        return ruim(url, tempo)
+    with pytest.raises(au.UsarZip):
+        au.baixar_diferencas(lanc, str(tmp_path / "e"), programa,
+                             abrir=abrir_ruim)
+
+
+def test_cancelar_nao_cai_no_zip(tmp_path):
+    mod = json.dumps({"modulos": []}).encode()
+    novo = {"TeleZapp.exe": b"novo", "modulos.json": mod}
+    programa, lanc, abrir, _ = _cenario(
+        tmp_path, {"modulos.json": mod}, novo, {"TeleZapp.exe": "t"})
+    with pytest.raises(au.ErroAtualizacao):
+        au.baixar_diferencas(lanc, str(tmp_path / "e"), programa,
+                             abrir=abrir, cancelado=lambda: True)
+
+
+def test_modulo_nao_instalado_nao_e_baixado(tmp_path):
+    mod = json.dumps({"modulos": [{"codigo": "telegram", "arquivos": [
+        "_internal/tg.pyd"]}]}).encode()
+    novo = {"TeleZapp.exe": b"novo", "modulos.json": mod,
+            "_internal/tg.pyd": b"tg"}
+    programa, lanc, abrir, pedidos = _cenario(
+        tmp_path, {"modulos.json": mod, "modulos-instalados.txt": b"whatsapp\n"},
+        novo, {"TeleZapp.exe": "t", "_internal/tg.pyd": "t"})
+    nova = au.baixar_diferencas(lanc, str(tmp_path / "e"), programa,
+                                abrir=abrir)
+    assert not os.path.exists(os.path.join(nova, "_internal", "tg.pyd"))
+    assert not any(SHA(b"tg") in p for p in pedidos)
+
+
+def test_publicar_monta_arquivos_json_so_com_o_que_mudou(tmp_path):
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..",
+                                    "ferramentas"))
+    import publicar
+    zip_ = tmp_path / "TeleZapp.zip"
+    with zipfile.ZipFile(zip_, "w") as z:
+        z.writestr("TeleZapp/TeleZapp.exe", b"novo")
+        z.writestr("TeleZapp/_internal/a.dll", b"igual")
+    anteriores = {"_internal/a.dll": {"sha256": SHA(b"igual"), "tamanho": 5,
+                                      "gz": 0, "tag": "2026.12.6.0"},
+                  "TeleZapp.exe": {"sha256": SHA(b"velho"), "tamanho": 5,
+                                   "gz": 0, "tag": None}}
+    caminho, copias = publicar.montar_arquivos(
+        str(zip_), "2026.12.7.0", str(tmp_path), anteriores)
+    lista = json.load(open(caminho))["arquivos"]
+    assert lista["_internal/a.dll"]["tag"] == "2026.12.6.0"
+    assert lista["TeleZapp.exe"]["tag"] == "2026.12.7.0"
+    assert [os.path.basename(c) for c in copias] == [SHA(b"novo") + ".gz"]
+    assert gzip.decompress(open(copias[0], "rb").read()) == b"novo"
+    # primeira vez, sem Release anterior: tudo so no zip
+    caminho, copias = publicar.montar_arquivos(
+        str(zip_), "2026.12.7.0", str(tmp_path), {})
+    assert copias == []
+    assert all(v["tag"] is None for v in
+               json.load(open(caminho))["arquivos"].values())
+
+
+def test_pasta_montada_so_com_diferencas_passa_no_validador_de_copia_oficial(
+        tmp_path):
+    """Com um modulo nao instalado, a pasta nova nao pode ser acusada de
+    "copia nao oficial" (copia_oficial.diferencas) nem faltar nada."""
+    from telezapp.nucleo import copia_oficial as co
+    mod = json.dumps({"modulos": [{"codigo": "telegram", "arquivos": [
+        "_internal/tg.pyd"]}]}).encode()
+    novo = {"TeleZapp.exe": b"novo", "modulos.json": mod,
+            "_internal/a.dll": b"igual", "_internal/tg.pyd": b"tg"}
+    programa, lanc, abrir, _ = _cenario(
+        tmp_path, {"modulos.json": mod, "_internal/a.dll": b"igual",
+                   "modulos-instalados.txt": b"whatsapp\n"},
+        novo, {"TeleZapp.exe": "t", "_internal/tg.pyd": "t"})
+    nova = au.baixar_diferencas(lanc, str(tmp_path / "e"), programa,
+                                abrir=abrir)
+    # o .bat move a lista de modulos instalados para a pasta nova
+    shutil.copy2(os.path.join(programa, "modulos-instalados.txt"), nova)
+    lista = {r: SHA(d) for r, d in novo.items()}
+    assert co.diferencas(nova, lista) == []
+    # e o arquivos.json bate com a lista do validador
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..",
+                                    "ferramentas"))
+    import publicar
+    conf = tmp_path / "conf.txt"
+    conf.write_text("".join("%s *%s\n" % (h, r) for r, h in lista.items()),
+                    encoding="utf-8")
+    json_ = tmp_path / "a.json"
+    json_.write_text(json.dumps({"arquivos": {
+        r: {"sha256": h} for r, h in lista.items()}}), encoding="utf-8")
+    assert publicar.conferir_com_a_lista_oficial(str(json_), str(conf)) == []
+    lista["TeleZapp.exe"] = SHA(b"outro")
+    conf.write_text("".join("%s *%s\n" % (h, r) for r, h in lista.items()),
+                    encoding="utf-8")
+    assert publicar.conferir_com_a_lista_oficial(
+        str(json_), str(conf)) == ["TeleZapp.exe"]

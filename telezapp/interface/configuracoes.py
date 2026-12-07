@@ -1558,6 +1558,25 @@ class DialogoGrupoOpcoes(wx.Dialog):
                 self.caixas[o.chave] = c
                 self._opcoes_escolha[o.chave] = o
                 continue
+            if o.texto:
+                # rotulo antes do campo (ordem que o leitor de tela segue)
+                lay.Add(wx.StaticText(self, label=o.rotulo + ":"), 0,
+                        wx.LEFT | wx.RIGHT | wx.TOP, 8)
+                c = wx.TextCtrl(self, value=str(pai.modelo.valor(o.chave)
+                                                or ""),
+                                name=o.rotulo, size=(420, -1))
+                c.Bind(wx.EVT_TEXT, lambda e, o=o, c=c:
+                       pai.modelo.definir(o.chave, c.GetValue().strip()))
+                c.Bind(wx.EVT_SET_FOCUS,
+                       lambda e, o=o: self._ao_focar(e, o))
+                lay.Add(c, 0, wx.ALL, 8)
+                self.caixas[o.chave] = c
+                if o.pasta:
+                    b = wx.Button(self, label="Escolher a pasta...")
+                    b.Bind(wx.EVT_BUTTON, lambda e, o=o, c=c:
+                           self._escolher_pasta(o, c))
+                    lay.Add(b, 0, wx.LEFT | wx.RIGHT | wx.BOTTOM, 8)
+                continue
             c = wx.CheckBox(self, label=o.rotulo, name=o.rotulo)
             c.SetValue(bool(pai.modelo.valor(o.chave)))
             c.Bind(wx.EVT_CHECKBOX, lambda e, o=o, c=c: self._ao_marcar(o, c))
@@ -1593,6 +1612,16 @@ class DialogoGrupoOpcoes(wx.Dialog):
         self.SetSizerAndFit(lay)
         self.Bind(wx.EVT_CHAR_HOOK, self._ao_tecla)
         self.CentreOnParent()
+
+    def _escolher_pasta(self, opcao, campo):
+        dlg = wx.DirDialog(self, "Escolha a pasta: " + opcao.rotulo,
+                           defaultPath=campo.GetValue().strip())
+        try:
+            if dlg.ShowModal() == wx.ID_OK:
+                campo.SetValue(dlg.GetPath())
+        finally:
+            dlg.Destroy()
+        campo.SetFocus()
 
     def _ao_escolher(self, opcao, caixa):
         modelo = self.pai.modelo

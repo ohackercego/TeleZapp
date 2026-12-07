@@ -281,7 +281,8 @@ def test_interface_e_mensagens_reunem_as_categorias_antigas(mod):
                       "abrir_links_navegador"}
     assert {o.chave for o in mod.opcoes_do_grupo(
         "Interface", "Navegador interno")} == {
-        "abrir_links_em", "navegador_lembrar_sites"}
+        "abrir_links_em", "navegador_lembrar_sites",
+        "navegador_pasta_downloads"}
     assert "compartilhar_uso" in {o.chave for o in mod.opcoes("Avançado")}
     assert "como_me_chamar" in {o.chave for o in mod.opcoes("Mensagens")}
     assert "prioridade_abertura" in {o.chave for o in mod.opcoes("Sistema")}

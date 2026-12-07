@@ -89,6 +89,7 @@ from telezapp.nucleo.ia import prompts as prompts_ia
 from telezapp.nucleo.ia.cabecalho_de_bot import sem_cabecalho_de_idiomas
 from telezapp.nucleo.ia import servico as servico_ia
 from telezapp.nucleo.ia import provedores as prov_ia
+from telezapp.nucleo.ia import limites as limites_ia
 from telezapp.nucleo.ia.provedores import ErroIA
 from telezapp.nucleo import backup
 from telezapp.nucleo import codigo_secreto
@@ -756,6 +757,11 @@ class Janela(wx.Frame):
             os.path.join(config.pasta_dados(), "ia_chaves.json"))
         prov_ia.definir_url_personalizada(
             self.cfg.get("ia_url_personalizada"))
+        # a IA roda em outra thread: o que ela aprende dos limites e gravado
+        # na thread da janela
+        limites_ia.carregar(
+            self.cfg.get("ia_limites_aprendidos"),
+            lambda d: wx.CallAfter(self.cfg.set, "ia_limites_aprendidos", d))
         self._ocultas = []        # [(nome, janela)] escondidas pela pessoa
         self._ia_pendentes = {}   # chave da mensagem -> esperando o download
         self._copia_pendente = {}  # chave -> mensagem a copiar ao baixar
@@ -2233,8 +2239,10 @@ class Janela(wx.Frame):
             self._online_resumo()
 
     def _iniciar_verificacao(self, conta_id, p, origem, quantidade, falar):
+        ignorados = self.cfg.get("online_ignorados")
         conversas = [c for c in self.indice.values()
-                     if c.conta_id == conta_id]
+                     if c.conta_id == conta_id
+                     and not online_nucleo.ignorada(ignorados, c.chave)]
         salvos = p.contatos_salvos_ids() if origem == "salvos" else ()
         ids = online_nucleo.escolher_conversas(conversas, origem,
                                                quantidade, salvos,
@@ -2312,6 +2320,15 @@ class Janela(wx.Frame):
 
     def _registrar_online(self, e):
         chave = (e.conta_id, e.conversa_id)
+        if online_nucleo.ignorada(self.cfg.get("online_ignorados"), chave):
+            # fora do rastreio de Contatos online; o titulo da janela nao
+            # passa por aqui
+            if self.online.estado(chave) is not None:
+                self.online.mudar(chave, "offline", e.quando)
+                self._online_set = frozenset(self.online.online())
+                if self._online_atual():
+                    self._refazer_lista_online()
+            return
         antes = self.online.mudar(chave, e.estado, e.quando)
         if e.estado == "online" and online_nucleo.deve_avisar(
                 online_nucleo.aviso_valido(self.cfg.get("online_avisar")),
@@ -6391,7 +6408,8 @@ class Janela(wx.Frame):
                 suporta_som_pc=e.suporta_som_pc, grupo=e.grupo,
                 participantes=list(e.participantes),
                 suporta_adicionar=e.suporta_adicionar,
-                suporta_gravar=e.suporta_gravar, gravando=e.gravando)
+                suporta_gravar=e.suporta_gravar, gravando=e.gravando,
+                silencio=e.silencio)
             mudou = True
         else:
             if e.nome and not c.nome:
@@ -6405,6 +6423,11 @@ class Janela(wx.Frame):
                 e.tela, e.som_pc, e.suporta_tela, e.suporta_som_pc)
             antes_gente = list(c.participantes)
             c.suporta_gravar = e.suporta_gravar
+            if e.silencio != c.silencio:
+                c.silencio = e.silencio
+                self.fala.falar(ch.texto_do_silencio(c.nome) if c.silencio
+                                else ch.FALA_AUDIO_VOLTOU, interromper=True)
+                self._atualizar_dialogo_chamada(c)
             if e.gravando != c.gravando:
                 c.gravando = e.gravando
                 if c.gravando:
@@ -6552,6 +6575,7 @@ class Janela(wx.Frame):
             "desligar": self._desligar_chamada,
             "silenciar": self._silenciar_chamada,
             "tempo": self._falar_tempo_da_chamada,
+            "permanecer": self._permanecer_na_chamada,
             "trocar": self._trocar_dispositivos,
             "adicionar": self._adicionar_participantes,
         }
@@ -7674,6 +7698,16 @@ class Janela(wx.Frame):
             p.encerrar_chamada(c.conversa_id)
 
     @seguro
+    def _permanecer_na_chamada(self):
+        c = self.chamada
+        p = self._provedor_de_chamada(c.conta_id) if c else None
+        if c is None or p is None or not c.silencio:
+            return
+        p.permanecer_na_chamada(c.conversa_id)
+        c.silencio = False
+        self.fala.falar(ch.FALA_PERMANECENDO, interromper=True)
+        self._atualizar_dialogo_chamada(c)
+
     def _silenciar_chamada(self, silenciar):
         c = self.chamada
         p = self._provedor_de_chamada(c.conta_id) if c else None
@@ -7782,9 +7816,15 @@ class Janela(wx.Frame):
                     (foco is self.lista_msgs and self.modo_msg)):
                 self._marcar_todas(foco)
                 return
-            if k == wx.WXK_ESCAPE and sem_mod and \
-                    self._gravacao_rapida is not None:
-                self._terminar_gravacao_rapida(enviar=False)
+            if k == wx.WXK_ESCAPE and self._gravacao_rapida is not None \
+                    and not (evt.AltDown() or evt.ControlDown()):
+                # descartar a gravacao: Esc ou Shift+Esc, conforme a opcao;
+                # a outra forma nao faz nada (nem fecha a conversa, o que
+                # descartaria a gravacao sem querer)
+                com_shift = evt.ShiftDown()
+                if com_shift == (self.cfg.get(
+                        "gravar_comando_descartar") == "shift_esc"):
+                    self._terminar_gravacao_rapida(enviar=False)
                 return
             if k == wx.WXK_ESCAPE and sem_mod:
                 if foco is self.lista_conv and self.modo_conv:
@@ -11947,18 +11987,21 @@ class Janela(wx.Frame):
             return
         base = ("+" + conv.id.split("@")[0])             if conv.id.endswith("@s.whatsapp.net") else ""
         servico = m.SERVICOS.get(self.contas.servico(conv.conta_id), "")
+        prov = self.contas.provedor(conv.conta_id)
         escolha = contatos.dialogo_salvar_pessoa(
-            self, [(conv.conta_id, servico)], conv.nome, base)
+            self, [(conv.conta_id, servico)], conv.nome, base,
+            com_agenda=bool(getattr(prov, "ACEITA_CONTATOS", False)))
         if escolha is None:
             return
-        nome, telefone = escolha
+        nome, telefone, *resto = escolha
+        na_agenda = bool(resto and resto[0])
         self.banco.salvar_contato(conv.conta_id, conv.id, nome,
                                   telefone or base)
         self._renomear_pelos_contatos()
         self.fala.falar("Contato %s salvo." % nome, interromper=True)
         contatos.avisar_conta(
-            self.contas.provedor(conv.conta_id), conv.id, nome,
-            telefone or base, lambda t: self.fala.falar(t))
+            prov, conv.id, nome, telefone or base,
+            lambda t: self.fala.falar(t), na_agenda)
 
     def _salvar_autor(self, x=None):
         """Salva como contato quem enviou a mensagem (a de um grupo, por
@@ -11981,10 +12024,12 @@ class Janela(wx.Frame):
             x.autor if x.autor and not x.autor.startswith("+") else "")
         servico = m.SERVICOS.get(self.contas.servico(x.conta_id), "")
         escolha = contatos.dialogo_salvar_pessoa(
-            self, [(x.conta_id, servico)], nome, telefone)
+            self, [(x.conta_id, servico)], nome, telefone,
+            com_agenda=bool(getattr(prov, "ACEITA_CONTATOS", False)))
         if escolha is None:
             return
-        nome, tel = escolha
+        nome, tel, *resto = escolha
+        na_agenda = bool(resto and resto[0])
         tel = tel or telefone
         self.banco.salvar_contato(x.conta_id, id_, nome, tel)
         self.banco.renomear_autor(x.conta_id, ids, nome)
@@ -11998,7 +12043,7 @@ class Janela(wx.Frame):
             self._preencher_mensagens()
         self.fala.falar("Contato %s salvo." % nome, interromper=True)
         contatos.avisar_conta(prov, id_, nome, tel,
-                              lambda t: self.fala.falar(t))
+                              lambda t: self.fala.falar(t), na_agenda)
 
     def _renomear_pelos_contatos(self):
         """Poe nas conversas com pessoas o nome da agenda e, onde a pessoa
@@ -14479,7 +14524,8 @@ class Janela(wx.Frame):
             elif chave in ("chamada_eco", "chamada_ruido",
                            "chamada_retorno"):
                 self._carregar_eco()
-            elif chave == "chamada_retornar_sem_audio":
+            elif chave in ("chamada_retornar_sem_audio",
+                           "chamada_avisar_silencio"):
                 self._carregar_eco()
             elif chave == "sons_sem_cortar":
                 definir_sem_cortar(valor)
@@ -14530,6 +14576,8 @@ class Janela(wx.Frame):
             from telezapp.provedores import chamadas_whatsapp
             chamadas_whatsapp.definir_retornar_sem_audio(
                 self.cfg.get("chamada_retornar_sem_audio"))
+            chamadas_whatsapp.definir_avisar_silencio(
+                self.cfg.get("chamada_avisar_silencio"))
 
     def _carregar_limites_ia(self):
         self._carregar_eco()
@@ -15267,12 +15315,19 @@ class Janela(wx.Frame):
 
         def trabalho():
             try:
-                arquivo = atualizador.baixar(
-                    lanc, espera, baixando,
-                    cancelado=lambda: cancelou[0])
-                nova = atualizador.extrair(
-                    arquivo, os.path.join(espera, "novo"), extraindo,
-                    programa)
+                try:
+                    nova = atualizador.baixar_diferencas(
+                        lanc, os.path.join(espera, "novo"), programa,
+                        lambda f, t: baixando(f, t), extraindo,
+                        cancelado=lambda: cancelou[0])
+                except atualizador.UsarZip as motivo:
+                    log.info("atualização pelo zip inteiro: %s", motivo)
+                    arquivo = atualizador.baixar(
+                        lanc, espera, baixando,
+                        cancelado=lambda: cancelou[0])
+                    nova = atualizador.extrair(
+                        arquivo, os.path.join(espera, "novo"), extraindo,
+                        programa)
                 erro = ""
             except atualizador.ErroAtualizacao as e:
                 nova, erro = None, str(e)

@@ -66,6 +66,9 @@ class Lancamento:
     # [(versao, texto das novidades)] de cada versao publicada depois da que
     # esta em uso, ate esta, da mais nova para a mais velha
     historico: list = field(default_factory=list)
+    # arquivos.json da Release (o que cada arquivo do programa tem e onde esta
+    # a copia); vazio nas Releases sem a atualizacao so do que mudou
+    url_arquivos: str = ""
 
 
 def como_tupla(versao):
@@ -123,6 +126,14 @@ def mais_nova(dados, atual=VERSAO):
     if not melhor:
         return None
     lanc = melhor[1]
+    for r in dados:
+        if isinstance(r, dict) and str(r.get("tag_name") or "").lstrip(
+                "vV") == lanc.versao:
+            for a in r.get("assets") or []:
+                if isinstance(a, dict) and a.get("name") == "arquivos.json":
+                    lanc.url_arquivos = str(
+                        a.get("browser_download_url") or "")
+            break
     velha = como_tupla(atual)
     vistos = {}
     for r in dados:

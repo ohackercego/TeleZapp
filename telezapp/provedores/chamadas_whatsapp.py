@@ -72,6 +72,14 @@ def definir_retornar_sem_audio(ligado):
     RETORNAR_SEM_AUDIO["ligado"] = bool(ligado)
 
 
+# Ligado pela janela a partir da opcao `chamada_avisar_silencio`
+AVISAR_SILENCIO = {"ligado": True}
+
+
+def definir_avisar_silencio(ligado):
+    AVISAR_SILENCIO["ligado"] = bool(ligado)
+
+
 SEM_AUDIO_COM_RETORNO = ("A chamada foi atendida, mas o som do outro lado "
                          "não chegou. Ligando de volta para a pessoa.")
 SEM_AUDIO = ("A chamada foi atendida, mas o som do outro lado não chegou. "
@@ -521,6 +529,7 @@ class _Ligacao:
         self.quadros_retorno = 0
         self.quadros_mic = 0
         self.vigia_audio = False
+        self.silencio = ch.VigiaDeSilencio()   # som do outro lado parado
         self.era_grupo = False          # a oferta era de uma chamada em grupo
         self.na_sala = False            # link: esperando o anfitriao aprovar
         self.sala = {}                  # link: ultima sala de espera (evento)
@@ -687,7 +696,7 @@ class ChamadasWhatsApp:
             c.motivo, c.erro, c.video, c.camera, c.video_remoto,
             c.suporta_video, c.tela, c.som_pc, c.suporta_tela,
             c.suporta_som_pc, c.grupo, tuple(c.participantes),
-            c.suporta_adicionar, c.suporta_gravar, c.gravando))
+            c.suporta_adicionar, c.suporta_gravar, c.gravando, c.silencio))
 
     def _pode_convidar(self, c):
         """Da para convidar mais gente? So em chamada em andamento e com a
@@ -712,6 +721,7 @@ class ChamadasWhatsApp:
                 self.ligacoes.pop(cid, None)
         if estado == ch.ENCERRADA:
             c.gravando = False
+            c.silencio = False
         self._publicar(c)
         if estado == ch.ENCERRADA:
             self._terminar_gravacao(cid, lig)
@@ -1702,6 +1712,49 @@ class ChamadasWhatsApp:
         if call_id:
             self._mudar(cid, ch.ENCERRADA, lig.intencao)
 
+    def permanecer(self, cid):
+        """A pessoa escolheu ficar na chamada apesar do silencio do outro
+        lado: nao encerra, e so avisa de novo se o som voltar e sumir."""
+        with self._trava:
+            lig = self.ligacoes.get(cid)
+            if lig is None:
+                return
+            lig.silencio.permanecer()
+            ativo, lig.chamada.silencio = lig.chamada.silencio, False
+        if ativo:
+            log.info("chamada %s: a pessoa escolheu permanecer", lig.call_id)
+            self._publicar(lig.chamada)
+
+    def _vigiar_silencio(self, lig):
+        """Chamado pelo laco do alto-falante: avisa quando o som do outro lado
+        para por SILENCIO_AVISO_S e encerra se nada for feito em
+        SILENCIO_ESPERA_S. So em chamada de voz conectada, nao em grupo."""
+        c = lig.chamada
+        acao = lig.silencio.verificar(
+            c.estado == ch.EM_CHAMADA and not c.grupo,
+            AVISAR_SILENCIO["ligado"])
+        if acao is None:
+            return
+        cid, _ = self._achar(lig.call_id)
+        if cid is None:
+            return
+        if acao == ch.SILENCIO_AVISAR:
+            log.warning("chamada %s: sem som do outro lado há %d s; avisando",
+                        lig.call_id, ch.SILENCIO_AVISO_S)
+            c.silencio = True
+            self._publicar(c)
+        elif acao == ch.SILENCIO_VOLTOU:
+            log.info("chamada %s: o som do outro lado voltou", lig.call_id)
+            c.silencio = False
+            self._publicar(c)
+        elif acao == ch.SILENCIO_ENCERRAR:
+            log.warning("chamada %s: sem som do outro lado e sem resposta "
+                        "ao aviso; encerrando", lig.call_id)
+            c.silencio = False
+            lig.intencao, lig.erro = ch.FALHA, ch.SILENCIO_ENCERROU
+            if not self.ponte.desligar(lig.call_id):
+                self._mudar(cid, ch.ENCERRADA, ch.FALHA, ch.SILENCIO_ENCERROU)
+
     def silenciar(self, cid, silenciar):
         with self._trava:
             lig = self.ligacoes.get(cid)
@@ -2323,6 +2376,12 @@ class ChamadasWhatsApp:
                     diag.leitura += t1 - t0
                     if quadro is False:
                         break
+                    if quadro:
+                        lig.silencio.quadro()
+                    try:
+                        self._vigiar_silencio(lig)
+                    except Exception:   # o aviso nunca derruba o som
+                        log.exception("vigia de silêncio da chamada")
                     if quadro:
                         quadro = self._sem_retorno(lig, quadro)
                         self._gravar_quadro_dele(lig, quadro)

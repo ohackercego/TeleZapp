@@ -1121,6 +1121,17 @@ OPCOES = (
           escolhas=tuple((k, "%d kbps" % k) for k in
                          (32, 48, 64, 96, 128, 160, 192, 256)),
           grupo="Gravação"),
+    Opcao("gravar_comando_descartar",
+          "Comando para descartar uma gravação em andamento", "Mídias",
+          "esc",
+          "Qual tecla descarta a gravação de voz que está em andamento "
+          "(sem enviar nada). Esc: um Esc basta, como sempre foi. Shift Esc: "
+          "só Shift mais Esc descarta, e o Esc sozinho não faz nada durante "
+          "a gravação, para não perder a gravação sem querer. Vale para as "
+          "gravações começadas por atalho (Control Shift M, S e B). Para "
+          "terminar e enviar, use o atalho da gravação outra vez.",
+          (("esc", "Esc"), ("shift_esc", "Shift mais Esc")),
+          grupo="Gravação"),
     Opcao("calar_avisos_ao_gravar",
           "Calar os avisos de mensagens enquanto grava voz",
           "Mídias", True,
@@ -1362,6 +1373,16 @@ OPCOES = (
           "TeleZapp encerra a chamada e liga de volta para a mesma pessoa, "
           "o que costuma funcionar. A pessoa verá a chamada cair e receberá "
           "outra. Desmarcada, o TeleZapp só encerra e avisa.",
+          grupo="Chamadas de voz e vídeo"),
+    Opcao("chamada_avisar_silencio", "Avisar quando o outro lado ficar em "
+          "silêncio na chamada", "Mídias", True,
+          "Marcada, se nenhum som do outro lado chegar por 20 segundos "
+          "durante uma chamada de voz do WhatsApp, o TeleZapp avisa e mostra "
+          "o botão Permanecer na chamada. Se você não tocar nele em 60 "
+          "segundos, a chamada é encerrada, porque provavelmente a conexão "
+          "caiu sem aviso. Se você sabe que haverá um silêncio, toque em "
+          "Permanecer na chamada. Desmarcada, não há aviso nem "
+          "encerramento: a chamada só termina quando alguém desliga.",
           grupo="Chamadas de voz e vídeo"),
     Opcao("chamada_retorno", "Tirar das chamadas de voz o retorno da minha "
           "voz", "Mídias", True,
@@ -1748,6 +1769,13 @@ OPCOES = OPCOES + (
           "Desmarcada, não guarda nem preenche nada. Ao desmarcar, o TeleZapp "
           "pergunta se apaga o que já foi guardado.",
           grupo="Navegador interno"),
+    Opcao("navegador_pasta_downloads",
+          "Navegador interno: pasta dos downloads", "Interface", "",
+          "Pasta onde o navegador interno salva os arquivos que você baixar "
+          "nos sites. Vazio: a pasta Downloads do Windows. Vale quando o "
+          "navegador interno abre de novo: se houver uma janela dele "
+          "aberta, feche-a antes.",
+          texto=True, pasta=True, grupo="Navegador interno"),
 )
 
 
@@ -1822,6 +1850,7 @@ PADROES.update({
     "estilo": 1,             # antigo "Como cada mensagem e lida"; so migra
     "atalhos": {},           # funcao -> combinacao escolhida ("" = sem atalho)
     "participantes_silenciados": {},  # ver nucleo/silenciados.py
+    "online_ignorados": [],   # "conta|conversa" fora do rastreio de Contatos online
     "filtros_personalizados": {"ativo": False, "lista": []},  # ver
     #                                nucleo/filtros_personalizados.py
     "filtro_personalizado": "",       # o filtro escolhido na tela principal
@@ -1833,6 +1862,9 @@ PADROES.update({
     "ia_lista_modelos": {},  # provedor -> modelos que ele ofereceu
     "ia_modelos": {},        # provedor -> modelo escolhido ("" = o padrao)
     "ia_url_personalizada": "",   # endereco do provedor personalizado (https)
+    # "provedor|tipo" -> menor tamanho que o provedor ja recusou (so deste
+    # computador e desta conta: fora do backup)
+    "ia_limites_aprendidos": {},
     "pacote_de_sons": "diversos",   # padrao, telezapp, diversos ou p:<nome>
     "sons_desativados": {},      # pacote -> eventos sem som
     "sons_sem_cortar": False,    # avisos juntos tocam ao mesmo tempo

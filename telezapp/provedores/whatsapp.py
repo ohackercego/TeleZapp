@@ -3935,12 +3935,14 @@ class ProvedorWhatsApp(Provedor):
         return id_, "+" + alvo.User, [id_, mensagem.remetente,
                                       "%s@%s" % (usuario, servidor)]
 
-    def salvar_contato(self, conversa_id, nome, telefone=""):
+    def salvar_contato(self, conversa_id, nome, telefone="",
+                       na_agenda=False):
         """O nome dado no TeleZapp passa a valer no WhatsApp da conta: manda
         o aviso de estado `contact` (o do WhatsApp Web ao adicionar um
-        contato), com `saveOnPrimaryAddressbook` desligado, entao o celular
-        reconhece a pessoa sem gravar nada na agenda do aparelho. True se o
-        WhatsApp aceitou."""
+        contato). Com `saveOnPrimaryAddressbook` desligado (o padrao), o
+        celular reconhece a pessoa sem gravar nada na agenda do aparelho;
+        com `na_agenda`, pede ao celular que grave tambem la, como a caixa
+        do WhatsApp Web. True se o WhatsApp aceitou."""
         nome = (nome or "").strip()
         if not nome or conversa_id.endswith("@g.us") or "@" not in conversa_id:
             return False
@@ -3952,7 +3954,8 @@ class ProvedorWhatsApp(Provedor):
             return False
         jid = "%s@%s" % (usuario, servidor)
         acao = ContactAction(fullName=nome, firstName=nome.split()[0],
-                             saveOnPrimaryAddressbook=False, pnJID=jid)
+                             saveOnPrimaryAddressbook=bool(na_agenda),
+                             pnJID=jid)
         lid = self._lid_do_pn(_jid_obj(usuario, servidor))
         if lid is not None and lid.User:
             acao.lidJID = "%s@%s" % (lid.User, lid.Server)
@@ -7134,6 +7137,9 @@ class ProvedorWhatsApp(Provedor):
         imagem, que `baixar_arquivo` ja baixa): o `stickerMessage` traz um
         `audioMessage` com chave e URL proprias. Levanta ErroMidia se a
         figurinha nao tiver audio ou os dados nao estiverem mais guardados."""
+        guardado = armazem.audio_baixado(msg)      # tambem o das enviadas
+        if guardado:
+            return guardado
         dados = self.banco.ficha(msg.conta_id, msg.conversa_id, msg.id)
         if dados is None:
             raise ErroMidia(
@@ -8072,9 +8078,20 @@ class ProvedorWhatsApp(Provedor):
 
         def vigiar():
             ultimo = -1
+            t0 = time.perf_counter()
+            marca = (t0, 0)        # (instante, bytes) do ultimo registro
             while not fim.wait(0.3):
                 pct = self.cliente.transfer_progress(chave)
                 avisos[1] = pct
+                agora = time.perf_counter()
+                if pct >= 0 and agora - marca[0] >= 10:
+                    # velocidade do envio no log (diagnostico de lentidao)
+                    feito = anexo.tamanho * min(pct, 100) // 100
+                    seg = agora - marca[0]
+                    log.info("envio por arquivo: %d%% em %.0fs, %.2f MB/s "
+                             "nos últimos %.0fs", pct, agora - t0,
+                             (feito - marca[1]) / seg / 1048576, seg)
+                    marca = (agora, feito)
                 if pct >= 0 and pct != ultimo and pct < 100:
                     ultimo = pct
                     avisos[0] += 1
@@ -8272,13 +8289,26 @@ class ProvedorWhatsApp(Provedor):
         log.info("%s enviado em %.2fs (%d bytes, %s, %ds)", anexo.tipo,
                  time.perf_counter() - inicio, anexo.tamanho, anexo.mime,
                  anexo.segundos)
-        self._registrar_enviada(
+        com_som = anexo.tipo == m.FIGURINHA and bool(anexo.audio_caminho)
+        msg = self._registrar_enviada(
             resp, conversa_id, original, tipo=anexo.tipo,
             resposta_a="" if resposta_a.startswith(RESPOSTA_A_STATUS)
             else resposta_a,
-            segundos=anexo.segundos, nome_arquivo=anexo.nome,
+            # figurinha com som: os segundos sao os do audio (como ao receber)
+            segundos=(anexo.audio_segundos or 1) if com_som
+            else anexo.segundos, nome_arquivo=anexo.nome,
             tamanho=anexo.tamanho, encaminhada=encaminhada and not canal,
             arquivo=(anexo.caminho, anexo.temporario))
+        if com_som:
+            # guarda o audio ao lado da figurinha, para tocar daqui mesmo
+            try:
+                import shutil
+                shutil.copy2(anexo.audio_caminho, armazem.com_extensao(
+                    armazem.caminho_base_audio(msg),
+                    os.path.splitext(anexo.audio_caminho)[1] or ".ogg"))
+            except OSError:
+                log.warning("não consegui guardar o áudio da figurinha "
+                            "enviada", exc_info=True)
 
     def marcar_como_lida(self, conversa_id):
         with self._trava:
@@ -8725,6 +8755,9 @@ class ProvedorWhatsApp(Provedor):
 
     def silenciar_chamada(self, conversa_id, silenciar):
         self._comando_de_chamada("silenciar", conversa_id, silenciar)
+
+    def permanecer_na_chamada(self, conversa_id):
+        self._comando_de_chamada("permanecer", conversa_id)
 
     @property
     def suporta_gravar(self):
