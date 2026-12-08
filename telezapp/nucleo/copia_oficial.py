@@ -31,7 +31,7 @@ EXTENSOES_DE_CODIGO = (".exe", ".dll", ".pyd", ".py", ".pyc", ".pyz", ".bat",
 OFICIAL, MODIFICADA, NAO_PUBLICADA = "oficial", "modificada", "nao_publicada"
 SEM_CONFERIR, CODIGO_FONTE = "sem_conferir", "codigo_fonte"
 
-ENDERECO_OFICIAL = "reffehcsoibaf.github.io/TeleZapp"
+ENDERECO_OFICIAL = "reffehcsoibaf.github.io/TeleZapp ou telezapp.fabioscheffer.workers.dev"
 AVISO_CANAIS = (
     "Os canais oficiais do TeleZapp são a página do projeto (%s) e as "
     "atualizações feitas pelo próprio programa. Cópias obtidas fora deles não "

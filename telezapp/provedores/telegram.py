@@ -3741,8 +3741,8 @@ class ProvedorTelegram(Provedor):
             self.barramento.publicar(ev.ProgressoEnvio(
                 self.conta.id, conversa_id, 100))
         except Exception as e:
-            log.warning("envio de %s falhou: %s", anexo.tipo,
-                        type(e).__name__)
+            log.warning("envio de %s falhou: %s (%s)", anexo.tipo,
+                        type(e).__name__, str(e)[:200])
             self.barramento.publicar(ev.EnvioFalhou(
                 self.conta.id, conversa_id, legenda, _motivo(e),
                 devolver_texto=False, tipo=anexo.tipo,
@@ -4697,6 +4697,12 @@ def _rotulo_da_midia(msg):
 
 def _motivo(erro):
     nome = type(erro).__name__
+    if nome == "SlowModeWaitError":
+        seg = getattr(erro, "seconds", 0) or 0
+        return ("este grupo está em modo lento: só dá para enviar uma "
+                "mensagem de cada vez, com intervalo%s" % (
+                    ". Espere %d segundos e tente de novo" % seg
+                    if seg else ""))
     if "Flood" in nome:
         return "o Telegram pediu para esperar antes de enviar de novo"
     if "Write" in nome or "Forbidden" in nome or "Admin" in nome:

@@ -46,7 +46,8 @@ AVISO = (
     "ter erros, inclusive em mensagens e conversas. Use por sua conta e "
     "risco. Não é um produto oficial do WhatsApp nem do Telegram. Os canais "
     "oficiais são a página do projeto "
-    "(https://reffehcsoibaf.github.io/TeleZapp/), estas Releases e as "
+    "(https://reffehcsoibaf.github.io/TeleZapp/ ou "
+    "https://telezapp.fabioscheffer.workers.dev), estas Releases e as "
     "atualizações feitas pelo próprio programa; cópias obtidas fora deles não "
     "são de responsabilidade de Fábio Scheffer Moraes.")
 

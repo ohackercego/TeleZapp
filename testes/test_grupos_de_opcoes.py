@@ -24,12 +24,16 @@ GRUPOS = {
         "chamada_retornar_sem_audio", "chamada_avisar_silencio",
         "chamada_retorno",
         "chamada_janela_ao_tocar", "avisar_chamadas_whatsapp",
+        "chamada_gravar_canais", "chamada_gravar_formato",
+        "chamada_gravar_pasta", "chamada_gravar_bipes",
         "calar_avisos_em_chamada"},
     ("Mídias", "Download de mídias"): {
         "midias_baixar", "midias_limite_auto_mb", "midias_passo_progresso",
         "midias_confirmar_mb", "barra_de_progresso"},
     ("Mídias", "Enter nas mídias"): {
         "enter_audio", "enter_imagem", "enter_video", "enter_pdf"},
+    ("Mídias", "Espaço nas mídias"): {
+        "espaco_audio", "espaco_imagem", "espaco_video", "espaco_pdf"},
     ("Mídias", "Reprodução de áudio"): {
         "audio_janela", "audio_passo_velocidade", "audio_velocidade",
         "volume_reproducao", "falar_quem_toca", "falar_pulo_audio",

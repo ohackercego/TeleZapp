@@ -22,6 +22,7 @@ LB_EXTENDED = FD_SAVE = FD_OPEN = FD_OVERWRITE_PROMPT = 0
 FD_FILE_MUST_EXIST = 0
 EVT_RADIOBOX = EVT_SIZE = object()
 EVT_TEXT_ENTER, EVT_TEXT_PASTE = object(), object()
+EVT_TEXT_MAXLEN = object()
 TE_CENTER = 0
 WHITE = (255, 255, 255)
 escolha_lista = [0]       # o que o SingleChoiceDialog "escolhe"
@@ -540,6 +541,9 @@ class TextCtrl(Janela):
 
     def Clear(self):
         self.valor = ""
+
+    def SetMaxLength(self, n):
+        self.maximo = n
 
     def SelectAll(self):
         self.tudo_selecionado = True

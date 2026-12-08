@@ -4604,6 +4604,71 @@ def test_enter_na_midia_reproduz_baixa_ou_transcreve_conforme_a_opcao(
     assert feitos[-1] == ("abrir", "8")
 
 
+def test_espaco_na_midia_faz_a_acao_escolhida_e_por_padrao_nada(
+        j, monkeypatch, tmp_path):
+    _ia_pronta(j, monkeypatch, tmp_path)
+    j.lista_msgs.SetFocus()
+    j.lista_msgs.SetSelection(j.mapa.index("7"))
+    feitos = []
+    j._abrir_midia = lambda abrir=True, x=None: feitos.append(
+        ("abrir" if abrir else "baixar", x.id))
+    j._char_hook(Tecla(wx_falso.WXK_SPACE))          # padrao: nada
+    assert feitos == []
+    j.cfg.set("espaco_audio", "baixar")
+    j._char_hook(Tecla(wx_falso.WXK_SPACE))
+    j._char_hook(Tecla(wx_falso.WXK_RETURN))         # Enter segue o seu
+    assert feitos == [("baixar", "7"), ("abrir", "7")]
+    # legenda: foto com texto abre a janela de texto; sem texto, avisa
+    mostradas = []
+    monkeypatch.setattr(jm.dialogos, "mostrar_mensagem",
+                        lambda *a: mostradas.append(a[2]))
+    foto = m.Mensagem("t1", "20", "8", tipo=m.FOTO, data=AGORA + 200,
+                      texto="Aniversario da Ana")
+    j.b.publicar(ev.MensagensCarregadas("t1", "20", [foto]))
+    j.lista_msgs.SetSelection(j.mapa.index("8"))
+    j.cfg.set("espaco_imagem", "legenda")
+    j._char_hook(Tecla(wx_falso.WXK_SPACE))
+    assert mostradas == ["Aniversario da Ana"]
+
+
+def test_legenda_de_arquivo_no_telegram_passa_de_1024_e_nao_envia(
+        j, monkeypatch):
+    faladas = []
+    j.fala.falar = lambda t, **k: faladas.append(t)
+    monkeypatch.setattr(j, "_servico_do_envio", lambda: "telegram")
+    assert j._legenda_longa_demais("a" * 1025) is True
+    assert "1024" in faladas[-1]
+    assert j._legenda_longa_demais("a" * 1024) is False
+    monkeypatch.setattr(j, "_servico_do_envio", lambda: "whatsapp")
+    assert j._legenda_longa_demais("a" * 5000) is False
+
+
+def test_dividir_texto_corta_em_linha_ou_frase_sem_perder_nada():
+    dividir = jm.dividir_texto
+    assert dividir("curto", 4096) == ["curto"]
+    texto = "a" * 40 + "\n" + "b" * 40
+    assert dividir(texto, 60) == ["a" * 40, "b" * 40]
+    frases = "Uma frase aqui. Outra frase ali. Mais uma."
+    partes = dividir(frases, 30)
+    assert all(len(p) <= 30 for p in partes)
+    assert " ".join(partes) == frases
+    seco = "x" * 100
+    assert "".join(dividir(seco, 40)) == seco
+    longo = ("palavra " * 1500).strip()
+    partes = dividir(longo, 4096)
+    assert len(partes) == 3 and all(len(p) <= 4096 for p in partes)
+    assert " ".join(partes) == longo
+
+
+def test_telegram_dividir_tira_o_limite_da_caixa(j):
+    j._servico_da_caixa = "telegram"
+    j._limitar_a_caixa()
+    assert j._limite_do_servico == 4096
+    j.cfg.set("telegram_texto_longo", "dividir")
+    j._limitar_a_caixa()
+    assert j._limite_do_servico == 0
+
+
 def test_ia_automatica_so_nas_conversas_ligadas_e_conforme_as_opcoes(
         j, monkeypatch, tmp_path):
     _, chamadas = _ia_pronta(j, monkeypatch, tmp_path)

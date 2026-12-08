@@ -20,7 +20,8 @@ inclusive em mensagens e conversas. Use por sua conta e risco. Não é um
 produto oficial do WhatsApp nem do Telegram, e a licença (GPL 3) não dá
 garantia.
 
-Os canais oficiais são a [página do projeto](https://reffehcsoibaf.github.io/TeleZapp/),
+Os canais oficiais são a [página do projeto](https://reffehcsoibaf.github.io/TeleZapp/) (ou o endereço
+equivalente <https://telezapp.fabioscheffer.workers.dev>),
 as [Releases](https://github.com/reffehcsoibaf/TeleZapp/releases) deste
 repositório e as atualizações feitas pelo próprio programa. Cópias obtidas
 fora deles não são de responsabilidade de Fábio Scheffer Moraes. A GPL permite

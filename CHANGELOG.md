@@ -7,6 +7,18 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## 2026.12.8.0
+
+- **Segundo endereço oficial da página do projeto**: `telezapp.fabioscheffer.workers.dev` passa a constar, ao lado de `reffehcsoibaf.github.io/TeleZapp`, no aviso de cópia não oficial (`copia_oficial.ENDERECO_OFICIAL`), no README, na seção Verificar um arquivo da página e nas notas da Release (`publicar.py`).
+
+- **Tecla Espaço nas mídias** (pedido de 07/12): opções `espaco_audio`, `espaco_imagem`, `espaco_video` e `espaco_pdf`, no botão "Espaço nas mídias" (Configurações, Mídias), paralelas às do Enter. Escolhas: nada (padrão), abrir, baixar, descrever com IA e, em imagem, vídeo e PDF, "legenda" (`Janela._mostrar_legenda`: abre a janela de texto com a legenda, ou avisa que não há). `_char_hook` trata o Espaço na lista de mensagens depois do modo de seleção (que marca) e `_enter_na_midia` passou a aceitar a ação. Teste em `test_janela.py`.
+
+- **Limite de texto do Telegram** (4096 caracteres por mensagem, para todas as contas): a caixa de escrever para no limite (`SetMaxLength`, `EVT_TEXT_MAXLEN`), com bipe e fala. Nova opção `telegram_texto_longo` (Configurações, Mensagens; só com conta do Telegram): "limitar" (padrão) ou "dividir", que libera a caixa e, ao enviar, parte o texto (`janela.dividir_texto`: quebra de linha, fim de frase, espaço, corte seco) em quantas mensagens forem precisas, como o Unigram; só a primeira cita a resposta e as menções só valem sem divisão. Legenda de arquivo no Telegram: acima de 1024 caracteres não envia e avisa (`_legenda_longa_demais`; a conta Premium aceitaria 2048, o app não distingue).
+
+- **Mensagem de erro do modo lento** (relato com logs de 07/12: áudio não enviado em grupo com modo lento): `telegram._motivo` reconhece `SlowModeWaitError` e diz o tempo de espera; o log de falha de envio de arquivo passa a registrar o nome e o texto do erro (o `ForbiddenError` genérico não dizia a causa).
+
+- **Gravar chamadas dentro de "Chamadas de voz e vídeo"**: as quatro opções `chamada_gravar_*` saíram do botão próprio "Gravar chamadas" e entraram no grupo "Chamadas de voz e vídeo" (só mudou o grupo; guia atualizado).
+
 ## 2026.12.7.0
 
 - **Atualizar baixando só os arquivos que mudaram** (pedido de 07/12; o zip tem 162 MB e quase sempre só o `TeleZapp.exe`, 19 MB, muda): `publicar.py` agora gera `arquivos.json` (caminho, SHA-256, tamanho, tamanho comprimido e a Release onde está a cópia) e sobe, como `<sha256>.gz`, só os arquivos diferentes dos da Release anterior (os iguais mantêm a Release de origem). `atualizador.baixar_diferencas` monta a pasta nova copiando o que já é igual na pasta em uso (conferido por SHA-256), baixando e conferindo o resto e pulando os módulos não instalados. Cai no zip inteiro (`UsarZip`) se a Release não tem `arquivos.json` (a primeira com ele, sempre), se falta cópia, se algo não confere ou se quase tudo mudou (80% do zip). O `arquivos.json` sobe por último na Release. Cancelar continua cancelando. Módulos não instalados não são baixados (a lista de módulos é a mesma da atualização pelo zip), e o `publicar.py` recusa publicar se o `arquivos.json` não bater com `TeleZapp.conferencia.txt`, para o validador de cópia oficial nunca acusar uma pasta montada assim. Testes em `test_atualizador.py`; sem teste ao vivo (só vale a partir da segunda Release publicada com o novo `publicar.py`).
