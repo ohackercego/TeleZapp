@@ -144,6 +144,34 @@ for _chaves, _precisa in (
         ITENS_POR_MODULO[_c] = _precisa
 
 MARCADOR = "marcador"
+# maximo de caracteres de uma mensagem de texto, por servico (so o Telegram
+# recusa o que passa disso; o WhatsApp aceita ~65 mil, sem limite na caixa)
+LIMITE_DE_TEXTO = {"telegram": 4096}
+LIMITE_DE_LEGENDA = {"telegram": 1024}
+
+
+def dividir_texto(texto, limite):
+    """Parte o texto em pedacos de ate `limite` caracteres, cortando de
+    preferencia numa quebra de linha, depois num fim de frase ou espaco; sem
+    nenhum, corta seco. Nenhum caractere se perde (so os espacos da emenda)."""
+    partes = []
+    resto = texto.strip()
+    while len(resto) > limite:
+        janela = resto[:limite]
+        corte = janela.rfind("\n")
+        if corte < limite // 2:
+            corte = max(janela.rfind(". "), janela.rfind("! "),
+                        janela.rfind("? "))
+            corte = corte + 1 if corte >= limite // 2 else -1
+        if corte < limite // 2:
+            corte = janela.rfind(" ")
+        if corte < limite // 2:
+            corte = limite
+        partes.append(resto[:corte].strip())
+        resto = resto[corte:].strip()
+    if resto:
+        partes.append(resto)
+    return partes
 ATALHOS_GLOBAIS = ("mostrar_janela", "atender_global", "recusar_global",
                    "atender_gravar_global")
 ROTULO_GLOBAL = {"mostrar_janela": "chamar o TeleZapp",
@@ -2007,6 +2035,7 @@ class Janela(wx.Frame):
         self.lista_msgs.Bind(wx.EVT_LISTBOX, seguro(self._ao_selecionar))
         self.lista_msgs.Bind(wx.EVT_KILL_FOCUS, seguro(self._ao_sair_da_lista))
         self.caixa.Bind(wx.EVT_TEXT_PASTE, self._ao_colar)
+        self.caixa.Bind(wx.EVT_TEXT_MAXLEN, self._limite_da_caixa_atingido)
         self.caixa.Bind(wx.EVT_TEXT_ENTER,
                         seguro(lambda e: self._enter_na_caixa()))
         self.caixa.Bind(wx.EVT_KEY_DOWN, self._tecla_caixa)
@@ -7810,6 +7839,12 @@ class Janela(wx.Frame):
                 if evt.ControlDown() or modo:
                     self._alternar_marca(foco)
                     return
+            if k == wx.WXK_SPACE and sem_mod and foco is self.lista_msgs:
+                x = self._mensagem_selecionada()
+                if x is not None and not x.id.startswith("local-") \
+                        and x.tipo in armazem.BAIXAVEIS \
+                        and self._espaco_na_midia(x):
+                    return
             if k == ord("A") and evt.ControlDown() and not (
                     evt.AltDown() or evt.ShiftDown()) and (
                     (foco is self.lista_conv and self.modo_conv) or
@@ -7883,6 +7918,26 @@ class Janela(wx.Frame):
             log.error("erro no teclado:\n%s", traceback.format_exc())
             return
         evt.Skip()
+
+    def _limitar_a_caixa(self):
+        """Poe na caixa o limite do servico da conversa aberta; no Telegram,
+        escolhendo dividir, a caixa fica livre e o envio divide o texto."""
+        servico = getattr(self, "_servico_da_caixa", "")
+        limite = LIMITE_DE_TEXTO.get(servico, 0)
+        if servico == "telegram" and \
+                self.cfg.get("telegram_texto_longo") == "dividir":
+            limite = 0
+        self._limite_do_servico = limite
+        self.caixa.SetMaxLength(limite)
+
+    def _limite_da_caixa_atingido(self, evt):
+        """A caixa chegou ao maximo do servico: avisa, em vez de ignorar as
+        teclas em silencio."""
+        limite = getattr(self, "_limite_do_servico", 0)
+        if limite:
+            bipe("erro")
+            self.fala.falar("Limite de %d caracteres por mensagem atingido."
+                            % limite, interromper=True)
 
     def _esc_para_o_audio_aqui(self, foco):
         """O Esc para o audio tocando sem janela neste foco? Depende da
@@ -8140,6 +8195,10 @@ class Janela(wx.Frame):
         self.rot_msgs.SetLabel("Mensagens de " + conv.nome)
         self.rot_caixa.SetLabel("Escreva para " + conv.nome
                                 if conv.nome else "Digite sua mensagem")
+        # o Telegram recusa texto acima de 4096 caracteres: a caixa para ali
+        # (o WhatsApp nao tem limite pratico; 0 = limite padrao do controle)
+        self._servico_da_caixa = self.contas.servico(conv.conta_id)
+        self._limitar_a_caixa()
         self.caixa.SetValue(self.rascunhos.get(conv.chave, ""))
         self._escrita_liberada = not conv.somente_leitura
         self._mostrar_conversa(True, self._escrita_liberada)
@@ -8845,13 +8904,37 @@ class Janela(wx.Frame):
                       "figurinha": "enter_imagem", "video": "enter_video",
                       "pdf": "enter_pdf"}
 
-    def _enter_na_midia(self, x):
+    def _espaco_na_midia(self, x):
+        """Espaco numa midia (fora da selecao): faz o que a pessoa escolheu
+        em "Espaço nas mídias". Devolve False quando a opcao e "nada", para
+        a tecla seguir seu caminho."""
+        opcao = self.ENTER_DA_MIDIA.get(self._genero_ia(x))
+        if not opcao:
+            return False
+        acao = self.cfg.get(opcao.replace("enter_", "espaco_")) or "nada"
+        if acao == "nada":
+            return False
+        self._enter_na_midia(x, acao)
+        return True
+
+    def _mostrar_legenda(self, x):
+        if not (x.texto or "").strip():
+            self.fala.falar("Esta mensagem não tem legenda.", interromper=True)
+            return
+        autor = "você" if x.minha else (x.autor or "mensagem")
+        dialogos.mostrar_mensagem(self, "Legenda de %s" % autor, x.texto,
+                                  self._copiar_texto)
+
+    def _enter_na_midia(self, x, acao=None):
         """Enter numa midia faz o que a pessoa escolheu: abrir ou reproduzir,
         so baixar, ou transcrever/descrever (mostrando o texto se ja
-        existe)."""
-        opcao = self.ENTER_DA_MIDIA.get(self._genero_ia(x))
-        acao = (self.cfg.get(opcao) if opcao else "abrir") or "abrir"
-        if acao == "baixar":
+        existe). O Espaco passa a acao ja escolhida em `acao`."""
+        if acao is None:
+            opcao = self.ENTER_DA_MIDIA.get(self._genero_ia(x))
+            acao = (self.cfg.get(opcao) if opcao else "abrir") or "abrir"
+        if acao == "legenda":
+            self._mostrar_legenda(x)
+        elif acao == "baixar":
             self._abrir_midia(False, x)
         elif acao == "ia":
             self._transcrever_descrever(x)
@@ -13136,14 +13219,25 @@ class Janela(wx.Frame):
                 interromper=True)
             return
         resposta = self.resposta_a.id if self.resposta_a else ""
-        self.locais += 1
-        # sempre no fim, mesmo se o relogio do PC estiver atras do servidor
-        ultima = max((x.data for x in self._mensagens_atuais()), default=0)
-        local = m.Mensagem(conta_id, conversa_id, "local-%d" % self.locais,
-                           minha=True, data=max(time.time(), ultima + 0.001),
-                           texto=texto,
-                           estado=m.ENVIANDO, resposta_a=resposta)
-        self._mesclar(self.atual, [local])
+        partes = [texto]
+        if getattr(p, "servico", "") == "telegram" and \
+                self.cfg.get("telegram_texto_longo") == "dividir":
+            partes = dividir_texto(texto, LIMITE_DE_TEXTO["telegram"])
+        locais = []
+        for parte in partes:
+            self.locais += 1
+            # sempre no fim, mesmo se o relogio do PC estiver atras do
+            # servidor
+            ultima = max((x.data for x in self._mensagens_atuais()),
+                         default=0)
+            if locais:
+                ultima = max(ultima, locais[-1].data)
+            local = m.Mensagem(
+                conta_id, conversa_id, "local-%d" % self.locais, minha=True,
+                data=max(time.time(), ultima + 0.001), texto=parte,
+                estado=m.ENVIANDO, resposta_a=resposta if not locais else "")
+            locais.append(local)
+            self._mesclar(self.atual, [local])
         self.caixa.Clear()
         if self.resposta_a is not None:
             self.resposta_a = None
@@ -13152,8 +13246,14 @@ class Janela(wx.Frame):
         self._preencher_mensagens()
         self.caixa.SetFocus()
         mencoes, self.mencoes = self.mencoes, []
-        p.enviar_texto(conversa_id, texto, resposta, mencoes or None)
-        log.info("texto enviado para a fila (%d caracteres)", len(texto))
+        for k, parte in enumerate(partes):
+            p.enviar_texto(conversa_id, parte, resposta if k == 0 else "",
+                           (mencoes or None) if len(partes) == 1 else None)
+        if len(partes) > 1:
+            self.fala.falar("Texto longo: enviando em %d mensagens."
+                            % len(partes), interromper=True)
+        log.info("texto enviado para a fila (%d caracteres, %d mensagens)",
+                 len(texto), len(partes))
 
     def _tirar_local(self, chave, texto, tipo=m.TEXTO, nome=""):
         """Troca a mensagem 'enviando' pela confirmada pelo servico."""
@@ -13568,6 +13668,20 @@ class Janela(wx.Frame):
             return True
         return self._servico_do_envio() == "telegram"
 
+    def _legenda_longa_demais(self, legenda):
+        """No Telegram a legenda de um arquivo vai ate 1024 caracteres (a
+        mensagem de texto, 4096). Passou: avisa e nao envia, para o texto
+        nao se perder."""
+        limite = LIMITE_DE_LEGENDA.get(self._servico_do_envio(), 0)
+        if not limite or len(legenda) <= limite:
+            return False
+        bipe("erro")
+        self.fala.falar(
+            "A legenda tem %d caracteres e o limite do Telegram é %d. "
+            "Encurte o texto e envie de novo." % (len(legenda), limite),
+            interromper=True)
+        return True
+
     def _enviar_anexo(self, anexo, com_legenda=True, limpar_resposta=True):
         """Manda um anexo ja preparado; o texto da caixa vai de legenda (menos
         em audio e voz, que nao tem), a nao ser que `com_legenda` seja falso.
@@ -13579,6 +13693,8 @@ class Janela(wx.Frame):
         conta_id, conversa_id, p = destino
         legenda = "" if not (com_legenda and self._aceita_legenda(
             anexo.tipo)) else self.caixa.GetValue().strip()
+        if self._legenda_longa_demais(legenda):
+            return False
         resposta = self.resposta_a.id if self.resposta_a is not None else ""
         self.locais += 1
         ultima = max((x.data for x in self._mensagens_atuais()), default=0)
@@ -13671,6 +13787,9 @@ class Janela(wx.Frame):
         que aceita legenda; se nenhuma aceita (so audio e voz), vai depois
         como mensagem de texto."""
         if self._destino_do_envio() is None:
+            return
+        if any(self._aceita_legenda(a.tipo) for a in self.anexos) and \
+                self._legenda_longa_demais(self.caixa.GetValue().strip()):
             return
         anexos, self.anexos = self.anexos, []
         self._rotular_caixa()
@@ -14367,6 +14486,9 @@ class Janela(wx.Frame):
         if chave == "mensagens_por_vez":
             self.cfg.set(chave, valor)
             self._mudou_mensagens_por_vez()
+        elif chave == "telegram_texto_longo":
+            self.cfg.set(chave, valor)
+            self._limitar_a_caixa()
         elif chave == "tamanho_letra":
             self.cfg.set(chave, valor)
             self._aplicar_letra(mudou=True)

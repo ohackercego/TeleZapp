@@ -847,6 +847,19 @@ OPCOES = (
           "com erro, pergunta se você quer corrigir antes ou enviar assim "
           "mesmo. Desmarcada, a mensagem sai direto e você corrige quando "
           "quiser com Verificar ortografia (F7)."),
+    Opcao("telegram_texto_longo",
+          "Mensagem do Telegram com mais de 4096 caracteres", "Mensagens",
+          "limitar",
+          "O Telegram não aceita mais de 4096 caracteres em uma mensagem. "
+          "Limitar: a caixa de escrever para nesse tamanho e avisa. Dividir "
+          "em várias mensagens: a caixa deixa escrever mais, e ao enviar o "
+          "texto sai em quantas mensagens forem necessárias, cortando de "
+          "preferência em fim de linha ou de frase, como faz o Unigram. As "
+          "menções (@) só valem em mensagem que não foi dividida. Vale só "
+          "para o Telegram.",
+          (("limitar", "Limitar o que se escreve a 4096 caracteres"),
+           ("dividir", "Dividir em várias mensagens ao enviar")),
+          servico="telegram"),
     Opcao("mostrar_atalhos", "Mostrar as teclas de atalho nos controles",
           "Atalhos", True,
           "Escreve a tecla de atalho no nome dos botões e dos itens de menu "
@@ -1234,6 +1247,45 @@ OPCOES = (
            ("baixar", "Só baixar"),
            ("ia", "Converter em texto acessível (ou mostrar o texto)")),
           grupo="Enter nas mídias"),
+    Opcao("espaco_audio", "O que o Espaço faz numa mensagem de voz ou áudio",
+          "Mídias", "nada",
+          "O que o Espaço faz numa mensagem de voz ou áudio, na lista de "
+          "mensagens. Serve para ter duas ações à mão: por exemplo, Enter "
+          "reproduz e Espaço transcreve. Com a seleção de mensagens ligada, "
+          "o Espaço continua marcando e desmarcando.",
+          (("nada", "Nada"),
+           ("abrir", "Reproduzir (baixa antes, se preciso)"),
+           ("baixar", "Só baixar"),
+           ("ia", "Transcrever (ou mostrar a transcrição)")),
+          grupo="Espaço nas mídias"),
+    Opcao("espaco_imagem", "O que o Espaço faz numa foto ou figurinha",
+          "Mídias", "nada",
+          "O que o Espaço faz numa foto ou figurinha, na lista de mensagens. "
+          "Mostrar a legenda abre uma janela de texto com a legenda.",
+          (("nada", "Nada"),
+           ("abrir", "Abrir (baixa antes, se preciso)"),
+           ("baixar", "Só baixar"),
+           ("ia", "Descrever (ou mostrar a descrição)"),
+           ("legenda", "Mostrar a legenda numa janela de texto")),
+          grupo="Espaço nas mídias"),
+    Opcao("espaco_video", "O que o Espaço faz num vídeo", "Mídias", "nada",
+          "O que o Espaço faz num vídeo, na lista de mensagens. Mostrar a "
+          "legenda abre uma janela de texto com a legenda.",
+          (("nada", "Nada"),
+           ("abrir", "Abrir (baixa antes, se preciso)"),
+           ("baixar", "Só baixar"),
+           ("ia", "Descrever (ou mostrar a descrição)"),
+           ("legenda", "Mostrar a legenda numa janela de texto")),
+          grupo="Espaço nas mídias"),
+    Opcao("espaco_pdf", "O que o Espaço faz num PDF", "Mídias", "nada",
+          "O que o Espaço faz num documento PDF, na lista de mensagens. "
+          "Mostrar a legenda abre uma janela de texto com a legenda.",
+          (("nada", "Nada"),
+           ("abrir", "Abrir (baixa antes, se preciso)"),
+           ("baixar", "Só baixar"),
+           ("ia", "Converter em texto acessível (ou mostrar o texto)"),
+           ("legenda", "Mostrar a legenda numa janela de texto")),
+          grupo="Espaço nas mídias"),
     Opcao("audio_sequencia", "Sequência de áudios", "Mídias", "sim",
           "O que acontece quando um áudio ou mensagem de voz termina (sem "
           "janela). Todos da conversa: toca o próximo áudio, pulando as "
@@ -1405,7 +1457,7 @@ OPCOES = (
           "sobre gravar conversas mudam de país para país.",
           (("estereo", "Estéreo: você à esquerda e a outra pessoa à direita"),
            ("mono", "Mono: as duas vozes juntas")),
-          grupo="Gravar chamadas", servico="whatsapp"),
+          grupo="Chamadas de voz e vídeo", servico="whatsapp"),
     Opcao("chamada_gravar_formato", "Formato da gravação da chamada", "Mídias",
           "m4a",
           "M4A é compacto: uma hora de chamada fica em torno de 20 a 30 MB. "
@@ -1413,14 +1465,14 @@ OPCOES = (
           "mono passa de 100 MB), mas abre em qualquer editor de áudio. Vale "
           "para a próxima gravação.",
           (("m4a", "M4A (compacto)"), ("wav", "WAV (sem compressão)")),
-          grupo="Gravar chamadas", servico="whatsapp"),
+          grupo="Chamadas de voz e vídeo", servico="whatsapp"),
     Opcao("chamada_gravar_pasta", "Pasta das gravações de chamadas", "Mídias",
           "",
           "A pasta onde ficam as gravações das chamadas. Vazia, vale a "
           "Pasta dos arquivos salvos (se houver uma) e, sem ela, a pasta "
           "gravacoes_de_chamadas dentro dos dados do TeleZapp, que "
           "desinstalar apaga junto com os dados.",
-          texto=True, pasta=True, grupo="Gravar chamadas",
+          texto=True, pasta=True, grupo="Chamadas de voz e vídeo",
           servico="whatsapp"),
     Opcao("chamada_gravar_bipes", "Tocar bipes ao começar e ao terminar de "
           "gravar uma chamada", "Mídias", False,
@@ -1429,7 +1481,7 @@ OPCOES = (
           "do TeleZapp, que a outra pessoa não ouve, mas um alto-falante "
           "pode ser captado pelo microfone. Desmarcada, só o leitor de tela "
           "avisa. Os sons podem ser trocados em Configurações, Sons.",
-          grupo="Gravar chamadas", servico="whatsapp"),
+          grupo="Chamadas de voz e vídeo", servico="whatsapp"),
     Opcao("midias_baixar", "Quando baixar as mídias", "Mídias", "demanda",
           "Sob demanda baixa só quando você abre a mídia. Automático baixa "
           "ao receber, até o limite escolhido.",
