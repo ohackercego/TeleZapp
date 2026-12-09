@@ -7,6 +7,18 @@ Antes de escrever aqui, confira a versão em vigor: `git fetch --tags` e
 `gh release list -L 3` (a Latest é a publicada). O que veio depois dela vai em
 "Próxima versão (ainda sem número)".
 
+## 2026.12.9.0
+
+- **Trecho da lista de conversas do Telegram desatualizado** (relato de 09/12, dois exemplos): o Telegram manda, com cada conversa, a última mensagem dela, mas com o TeleZapp fechado (ou sem aviso ao vivo) o contador e a data mudavam sem a mensagem ser guardada, e a lista mostrava a anterior. `telegram._guardar_ultimas` grava só as que faltam (regravar apagaria o que só existe aqui, como a transcrição; fóruns ficam de fora). `Janela._conferir_previas_velhas` relê os trechos quando a conversa chega com data mais nova que o trecho (no máximo a cada 30 s).
+
+- **Mensagem apagada para todos mantinha o trecho e a IA** (`modelos`: o trecho e os itens da IA ignoram mensagem `apagada`; o aviso REVOKE do WhatsApp zera `previa` e `ia`).
+
+- **Status visto no celular ficava não lido** (relato de 09/12: "Status de Comida Caseira" com 1 não lida): o celular manda recibo `RECIBO_LIDO_POR_MIM` pelo chat `status@broadcast`, que não casava com a conversa `status:<autor>`. `whatsapp._status_visto_em_outro_aparelho` acha as mensagens pelos ids (`banco.mensagens_por_id`), baixa `nao_lidas` (nunca abaixo de zero), tira os ids de `_nao_lidas` e publica a lista. Se o recibo não traz ids guardados, só registra no log. Com o TeleZapp fechado o recibo pode não chegar.
+
+- **Chamada atendida pelo TeleZapp ficava "perdida" na conversa** (relato de 09/12, Rodrigo Paiva, 6 min de chamada): o servidor só manda o aviso de "atendida" aos outros aparelhos, então `dados["atendida"]` ficava vazio e o fim virava "perdida". `ChamadasWhatsApp.atendida_aqui` (chamado em `_ao_conectar`) avisa `whatsapp._chamada_atendida_aqui`; a linha passa a "Chamada de voz atendida, durou …" (`chamadas.texto_na_conversa`, fase `atendida_aqui`).
+
+- **Registros novos**: conversa apagada no celular (id e motivo de ignorar ou manter); no diagnóstico do alto-falante da chamada, lacunas sem quadro e a maior (`_DiagnosticoDoAltoFalante.sem_quadro`).
+
 ## 2026.12.8.0
 
 - **Segundo endereço oficial da página do projeto**: `telezapp.fabioscheffer.workers.dev` passa a constar, ao lado de `reffehcsoibaf.github.io/TeleZapp`, no aviso de cópia não oficial (`copia_oficial.ENDERECO_OFICIAL`), no README, na seção Verificar um arquivo da página e nas notas da Release (`publicar.py`).

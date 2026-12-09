@@ -3197,6 +3197,7 @@ class Janela(wx.Frame):
     def _aplicar_conversas(self, e, manter=()):
         self._juntar_conversas(e.conta_id, e.conversas, manter)
         self._preencher_conversas()
+        self._conferir_previas_velhas(e)
         conv = self.indice.get(self.atual) if self.atual else None
         if conv is not None and e.conta_id == conv.conta_id and \
                 self.rot_msgs.GetLabel() != "Mensagens de " + conv.nome:
@@ -3213,6 +3214,24 @@ class Janela(wx.Frame):
             self.fala.falar("Agora você pode escrever nesta conversa."
                             if self._escrita_liberada else
                             TEXTO_SOMENTE_LEITURA, interromper=True)
+
+    def _conferir_previas_velhas(self, e):
+        """Telegram: a conversa chegou com data mais nova que o trecho
+        guardado (mensagens de quando o TeleZapp estava fechado, que o
+        provedor acabou de gravar): le o trecho de novo do banco. No maximo
+        uma vez a cada 30 s, para nao pesar quando a ultima mensagem nao tem
+        trecho (aviso de servico)."""
+        if not self._previas_lidas:
+            return
+        velha = any(
+            c.servico == "telegram" and c.chave in self.previas
+            and c.data > self.previas[c.chave][0] + 1 for c in e.conversas)
+        agora = time.monotonic()
+        if velha and agora - getattr(self, "_previas_conferidas_em", 0) > 30:
+            self._previas_conferidas_em = agora
+            log.info("trecho mais velho que a conversa no Telegram: "
+                     "lendo de novo")
+            self._carregar_previas(refazer=True)
 
     def _juntar_conversas(self, conta_id, conversas, manter=()):
         aberta = self.atual
@@ -5274,6 +5293,9 @@ class Janela(wx.Frame):
         tenha mensagem mais nova que o aviso (ela voltou a ser usada)."""
         conv = self.indice.get((e.conta_id, e.conversa_id))
         if conv is None or (e.data and conv.data > e.data + 5):
+            log.info("conversa apagada no celular (%s): ignorada, %s",
+                     e.conversa_id, "não está na lista" if conv is None
+                     else "tem mensagem mais nova que o aviso")
             return
         self._remover_conversa_local(conv)
         self._avisar_apagada_no_celular(conversa=conv.nome)

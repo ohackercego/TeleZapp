@@ -859,8 +859,11 @@ def previa_de_link(url="", titulo="", descricao="", site=""):
 
 def trecho_da_previa(msg):
     """"prévia do link: Título. Descrição" para a linha da mensagem."""
-    previa = extras_de(msg)["previa"]
+    extras = extras_de(msg)
+    previa = extras["previa"]
     modo = MODO_PREVIA[0]
+    if extras["apagada"]:
+        return ""       # apagada para todos: nada do conteudo antigo sobra
     if not previa or modo == "nenhuma":
         return ""
     titulo, descricao = previa.get("titulo", ""), previa.get("descricao", "")
@@ -917,7 +920,7 @@ def rotulo_da_ia(msg):
 def trecho_da_ia(msg):
     """O comeco do texto feito pela IA, para a linha da mensagem."""
     rotulo = rotulo_da_ia(msg)
-    if not rotulo:
+    if not rotulo or extras_de(msg)["apagada"]:
         return ""
     ia = extras_de(msg)["ia"]
     texto = " ".join(ia["texto"].split())
@@ -1183,6 +1186,8 @@ def itens_de_link(m):
     [(rotulo, endereco)]; so http e https, sem repetir endereco."""
     extras = extras_de(m)
     itens, vistos = [], set()
+    if extras["apagada"]:
+        return itens
 
     def juntar(rotulo, url):
         ok = url and url.lower().startswith(("http://", "https://"))

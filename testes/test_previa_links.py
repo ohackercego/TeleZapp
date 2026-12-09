@@ -75,3 +75,23 @@ def test_redirecionamento_para_a_rede_local_e_recusado():
     with pytest.raises(urllib.error.URLError):
         manipulador.redirect_request(
             None, None, 302, "Found", {}, "http://192.168.0.1/roteador")
+
+
+def test_mensagem_apagada_nao_le_previa_nem_ia():
+    """Apagada para todos: a linha nao traz a previa do link nem o texto da
+    IA que a mensagem tinha antes."""
+    from telezapp.nucleo import modelos as m
+    x = m.Mensagem("c", "1", "1", texto="veja https://a.com", autor="Ana")
+    m.atualizar_extras(x, previa={"url": "https://a.com", "titulo": "Titulo A",
+                                  "descricao": "Desc", "site": "a.com"},
+                       ia={"texto": "algo", "genero": "audio"})
+    assert "Titulo A" in m.formatar(x, 1)
+    m.atualizar_extras(x, apagada=True, previa=None, ia=None, links=[])
+    x.texto = ""
+    assert "Titulo A" not in m.formatar(x, 1)
+    # mesmo que sobrem, a linha nao as le
+    m.atualizar_extras(x, previa={"url": "https://a.com", "titulo": "Titulo A"},
+                       ia={"texto": "algo", "genero": "audio"})
+    linha = m.formatar(x, 1)
+    assert "Titulo A" not in linha and "algo" not in linha
+    assert m.trecho_da_previa(x) == "" and m.trecho_da_ia(x) == ""

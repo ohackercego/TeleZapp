@@ -2958,3 +2958,27 @@ def test_previa_com_erro_inesperado_registra_o_texto(caplog):
     assert "AttributeError" in r["erro"]
     assert "no attribute 'y'" in caplog.text
     assert "ABCDEFGHIJ" not in caplog.text
+
+
+# ------------------------------------------- ultima mensagem do dialogo
+def test_guardar_ultimas_grava_so_as_que_faltam(tmp_path):
+    """A conversa mudou com o TeleZapp fechado: a ultima mensagem que o
+    Telegram manda junto do dialogo entra no banco (o trecho da lista), sem
+    regravar a que ja estava la."""
+    banco = Banco(str(tmp_path / "t.db"))
+    prov = object.__new__(tg.ProvedorTelegram)
+    prov.banco = banco
+    prov.conta = types.SimpleNamespace(id="t1")
+
+    async def sem_mencoes(msgs):
+        return None
+    prov._resolver_mencoes = sem_mencoes
+    conv = m.Conversa(conta_id="t1", id="10", nome="Canal", servico="telegram",
+                      tipo="canal")
+    antiga = tg.converter(mensagem(6, "antiga", sender=ANA), "t1", "10")
+    banco.salvar_mensagens([antiga])
+    asyncio.run(prov._guardar_ultimas([(conv, mensagem(7, "nova", sender=ANA))]))
+    assert banco.mensagem("t1", "10", "7").texto == "nova"
+    # a que ja existe nao e regravada
+    asyncio.run(prov._guardar_ultimas([(conv, mensagem(6, "outra", sender=ANA))]))
+    assert banco.mensagem("t1", "10", "6").texto == "antiga"

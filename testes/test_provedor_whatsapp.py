@@ -767,6 +767,34 @@ def test_recibos_por_participante_e_status_guardado(amb):
             if c.tipo == "status"] == [sid]
 
 
+def test_status_visto_no_celular_zera_as_nao_lidas_do_status(amb):
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    origem_st = N.MessageSource(Chat=jid("status", "broadcast"),
+                                Sender=jid("5551988887777"))
+    for i in ("S1", "S2"):
+        amb.f["Message"](amb.c, N.Message(
+            Info=N.MessageInfo(MessageSource=origem_st, ID=i, Pushname="Ana",
+                               Timestamp=int(__import__("time").time())),
+            Message=E.Message(conversation="status " + i)))
+        esperar(amb.fila, ev.MensagemNova)
+    sid = "status:5551988887777@s.whatsapp.net"
+    assert amb.p._conversas[sid].nao_lidas == 2
+    # o celular viu o primeiro: o recibo de leitura vem do chat de status
+    visto = N.MessageSource(Chat=jid("status", "broadcast"), IsFromMe=True,
+                            Sender=jid("5551988887777"))
+    amb.f["Receipt"](amb.c, N.Receipt(MessageSource=visto, MessageIDs=["S1"],
+                                      Type=4, Timestamp=TS + 5))
+    assert amb.p._conversas[sid].nao_lidas == 1
+    assert [t[0] for t in amb.p._nao_lidas[sid]] == ["S2"]
+    amb.f["Receipt"](amb.c, N.Receipt(MessageSource=visto, MessageIDs=["S2"],
+                                      Type=4, Timestamp=TS + 6))
+    assert amb.p._conversas[sid].nao_lidas == 0
+    assert sid not in amb.p._nao_lidas
+    conv = [c for c in amb.banco.conversas("w1") if c.id == sid][0]
+    assert conv.nao_lidas == 0
+
+
 def msg_foto(id, legenda="olha"):
     return E.Message(imageMessage=E.ImageMessage(
         mimetype="image/jpeg", fileLength=8, caption=legenda,
@@ -3091,6 +3119,21 @@ def test_chamada_recebida_vira_aviso_e_linha_na_conversa(amb):
     assert esperar(amb.fila, ev.ChamadaWhatsApp).fase == "perdida"
     guardada = amb.banco.mensagem("w1", aviso.conversa_id, "chamada-C1")
     assert guardada.texto == "Chamada de vídeo perdida"
+
+
+def test_chamada_atendida_pelo_telezapp_nao_vira_perdida(amb):
+    amb.f["Connected"](amb.c, N.Connected())
+    esperar(amb.fila, ev.ContaPronta)
+    amb.p._ao_fim_sincronia(None, None)
+    agora = int(time.time())
+    amb.f["CallOffer"](amb.c, _chamada("oferta", "A1", ts=agora))
+    esperar(amb.fila, ev.ChamadaWhatsApp)
+    # atendida aqui: o servidor nao manda "atendida", so o gerenciador sabe
+    amb.p._chamada_atendida_aqui("A1")
+    amb.f["CallTerminate"](amb.c, _chamada("fim", "A1", ts=agora + 125))
+    texto = esperar(amb.fila, ev.MensagemAtualizada).mensagem.texto
+    assert texto.startswith("Chamada de voz atendida, durou ")
+    assert "perdida" not in texto and "outro aparelho" not in texto
 
 
 def test_chamada_atendida_em_outro_aparelho_e_recusada(amb):

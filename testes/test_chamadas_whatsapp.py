@@ -1585,3 +1585,24 @@ def test_oferta_parada_ha_mais_de_90_s_nao_prende_a_linha(monkeypatch):
     assert mudancas == [("a", ch.ENCERRADA, ch.PERDIDA)]
     assert Ponte.desligadas == ["VELHA"]
     assert "b" in ligacoes
+
+
+def test_diagnostico_do_alto_falante_conta_lacunas(caplog):
+    import logging
+    from telezapp.provedores import chamadas_whatsapp as cw
+    relogio = [0.0]
+    d = cw._DiagnosticoDoAltoFalante("C3", agora=lambda: relogio[0])
+    d.sem_quadro()                        # antes do primeiro quadro: nao conta
+    d.tocou(0, 0)
+    relogio[0] = 1.0
+    d.sem_quadro()
+    relogio[0] = 1.3
+    d.sem_quadro()                        # mesma lacuna
+    relogio[0] = 1.5
+    d.tocou(0, 0)
+    relogio[0] = 6.0
+    with caplog.at_level(logging.INFO):
+        d.periodo()
+    assert any("lacunas sem quadro=1 (maior 500 ms)" in r.getMessage()
+               for r in caplog.records)
+    assert d.lacunas == 0
