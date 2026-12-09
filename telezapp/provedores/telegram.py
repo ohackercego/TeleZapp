@@ -1418,6 +1418,7 @@ class ProvedorTelegram(Provedor):
         # e a propria conversa, nao a busca que a trouxe.
         vistas = set()
         dialogos = []                  # o que as pastas precisam saber
+        ultimas = []                   # (conversa, ultima mensagem dela)
         for pasta in (0, 1):
             async for d in self.cliente.iter_dialogs(
                     limit=LIMITE_CONVERSAS, folder=pasta):
@@ -1447,6 +1448,10 @@ class ProvedorTelegram(Provedor):
                     citacoes.get(cid, 0),
                     int(getattr(d.dialog, "unread_mentions_count", 0) or 0))
                 self._conversas[cid] = c
+                if getattr(d, "message", None) is not None and \
+                        not getattr(getattr(d, "entity", None), "forum",
+                                    False):
+                    ultimas.append((c, d.message))
                 self._notar_chat_de_voz(cid, getattr(d, "entity", None))
                 self._pendencias[cid] = (
                     int(getattr(d.dialog, "unread_mentions_count", 0) or 0),
@@ -1463,6 +1468,7 @@ class ProvedorTelegram(Provedor):
                         lista += topicos
                 lista.append(c)
         self.banco.salvar_conversas(lista)
+        await self._guardar_ultimas(ultimas)
         if vistas:      # lista vazia = algo errado: nao apaga nada
             n = self.banco.esquecer_conversas_fora(self.conta.id, vistas)
             if n:
@@ -1475,6 +1481,32 @@ class ProvedorTelegram(Provedor):
         self.barramento.publicar(ev.ConversasAtualizadas(self.conta.id, lista))
         self._publicar_chats_de_voz()
         await self._atualizar_historias()
+
+    async def _guardar_ultimas(self, ultimas):
+        """O Telegram manda, junto de cada conversa, a ultima mensagem dela.
+        Com o TeleZapp fechado (ou sem aviso ao vivo) o contador e a data
+        da conversa mudam, mas a mensagem nao estava guardada: o trecho da
+        lista ficava com a anterior. Guarda so as que faltam (gravar de
+        novo apagaria o que so existe aqui, como a transcricao)."""
+        novas = []
+        for c, msg in ultimas:
+            try:
+                if not getattr(msg, "id", None) or self.banco.mensagem(
+                        self.conta.id, c.id, str(msg.id)) is not None:
+                    continue
+                x = converter(msg, self.conta.id, c.id, c.lidas_ate, c.nome)
+                if x is not None:
+                    novas.append(x)
+            except Exception:
+                log.exception("guardar a última mensagem de uma conversa")
+        if not novas:
+            return
+        try:
+            await self._resolver_mencoes(novas)
+            self.banco.salvar_mensagens(novas)
+            log.info("última mensagem guardada de %d conversas", len(novas))
+        except Exception:
+            log.exception("guardar as últimas mensagens das conversas")
 
     # ------------------------------------------------------------ pastas
     def _dados_para_pastas(self, d, cid):

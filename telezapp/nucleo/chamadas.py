@@ -563,6 +563,9 @@ def texto_na_conversa(video, fase, segundos=0):
         return base + " perdida"
     if fase == "recusada":
         return base + " recusada"
+    if fase == "atendida_aqui":
+        return base + " atendida" + (
+            ", durou " + falar_duracao(segundos) if segundos > 0 else "")
     if fase == "atendida":
         return base + " atendida em outro aparelho" + (
             ", durou " + falar_duracao(segundos) if segundos > 0 else "")

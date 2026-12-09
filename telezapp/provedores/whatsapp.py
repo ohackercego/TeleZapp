@@ -4065,12 +4065,15 @@ class ProvedorWhatsApp(Provedor):
         provedor e a interface decide se apaga tambem (so se nao ha mensagem
         mais nova que o aviso)."""
         try:
+            cid = self._id_da_conversa(evento.JID)
             if evento.FromFullSync:
+                log.info("conversa apagada no celular (%s): ignorada, é "
+                         "exclusão antiga da sincronização", cid)
                 return      # exclusao antiga, de antes: nao apaga daqui
             if m.MANTER["do_celular"]:
-                log.info("conversa apagada no celular: mantida aqui")
+                log.info("conversa apagada no celular (%s): mantida aqui "
+                         "(opção)", cid)
                 return
-            cid = self._id_da_conversa(evento.JID)
             with self._trava:
                 self._conversas.pop(cid, None)
                 # a conversa volta com a proxima mensagem, sem silencio nem
@@ -4080,7 +4083,8 @@ class ProvedorWhatsApp(Provedor):
                 self._arquivada_vista.pop(cid, None)
                 for campo in ("fixada", "silenciada_ate"):
                     self._ajustes_vistos.pop((cid, campo), None)
-            log.info("conversa apagada no celular")
+            log.info("conversa apagada no celular (%s): avisando a janela",
+                     cid)
             self.barramento.publicar(ev.ConversaApagadaNoCelular(
                 self.conta.id, cid, float(evento.Timestamp)))
         except Exception:
@@ -6209,7 +6213,8 @@ class ProvedorWhatsApp(Provedor):
                         return
                     x.texto = ""
                     m.atualizar_extras(x, apagada=True, links=[], botoes=[],
-                                       acoes=[], original="")
+                                       acoes=[], original="", previa=None,
+                                       ia=None)
                 self._alterar(cid, alvo, apagar, "apagada")
                 return True
             if p.type == p.MESSAGE_EDIT:
@@ -8446,6 +8451,7 @@ class ProvedorWhatsApp(Provedor):
                 self._destino_da_chamada)
             self._voz.destino_video = self._destino_video
             self._voz.oferta_velha = self._oferta_velha
+            self._voz.atendida_aqui = self._chamada_atendida_aqui
             self._ligar_chamadas_em_grupo()
             self._voz.iniciar()
             log.info("chamadas de voz do WhatsApp ligadas (video: %s)",
@@ -8866,6 +8872,14 @@ class ProvedorWhatsApp(Provedor):
             dados["atendida"] = float(e.basicCallMeta.timestamp or
                                       time.time())
 
+    def _chamada_atendida_aqui(self, chamada):
+        """Atendi a chamada pelo TeleZapp: o servidor nao manda o aviso de
+        "atendida" para quem atendeu, entao sem isto o fim virava "perdida"."""
+        dados = self._chamadas.get(chamada)
+        if dados is not None and not dados["atendida"]:
+            dados["atendida"] = time.time()
+            dados["aqui"] = True
+
     def _ao_chamada_encerrada(self, cliente, e):
         try:
             meta = e.basicCallMeta
@@ -8884,6 +8898,8 @@ class ProvedorWhatsApp(Provedor):
                 fase, segundos = "recusada", 0
             else:
                 fase, segundos = "perdida", 0
+            if fase == "atendida" and dados.get("aqui"):
+                fase = "atendida_aqui"
             texto = ch.texto_na_conversa(dados["video"], fase, segundos)
 
             def aplicar(x):
@@ -8906,6 +8922,41 @@ class ProvedorWhatsApp(Provedor):
             log.warning("o celular não decifrou um pedido deste aparelho")
             self._celular_pediu_reenvio_em = time.time()
 
+    def _status_visto_em_outro_aparelho(self, ids):
+        """Status visto no celular: tira das nao lidas da conversa de status
+        do autor tantas quantas foram vistas (nunca abaixo de zero)."""
+        achadas = [x for x in self.banco.mensagens_por_id(self.conta.id, ids)
+                   if x.conversa_id.startswith(PREFIXO_STATUS)]
+        if not achadas:
+            log.info("status visto em outro aparelho: %d mensagens que não "
+                     "estão guardadas", len(ids))
+            return
+        vistas = {}
+        for x in achadas:
+            vistas[x.conversa_id] = vistas.get(x.conversa_id, 0) + 1
+        mudou = False
+        for sid, quantas in vistas.items():
+            with self._trava:
+                conv = self._conversas.get(sid)
+                if conv is None or conv.nao_lidas == 0:
+                    continue
+                conv.nao_lidas = max(0, conv.nao_lidas - quantas)
+                novo = conv.nao_lidas
+                vistos = {x.id for x in achadas if x.conversa_id == sid}
+                if sid in self._nao_lidas:
+                    resto = [t for t in self._nao_lidas[sid]
+                             if t[0] not in vistos]
+                    if resto:
+                        self._nao_lidas[sid] = resto
+                    else:
+                        self._nao_lidas.pop(sid)
+            self.banco.atualizar_conversa(self.conta.id, sid, nao_lidas=novo)
+            log.info("status visto em outro aparelho (%s): %d não lidas",
+                     sid, novo)
+            mudou = True
+        if mudou:
+            self._publicar_conversas()
+
     def _ao_recibo(self, cliente, e):
         try:
             origem = e.MessageSource
@@ -8925,6 +8976,11 @@ class ProvedorWhatsApp(Provedor):
                 log.info("recibo de outro aparelho meu: %s (%d mensagens)",
                          "lida" if tipo == RECIBO_LIDO_POR_MIM else "ouvida",
                          len(e.MessageIDs))
+            if tipo == RECIBO_LIDO_POR_MIM and cid in IGNORAR_CONVERSAS:
+                # status visto no celular: o recibo vem do chat de status
+                # (status@broadcast); a conversa daqui e `status:<autor>`
+                self._status_visto_em_outro_aparelho(list(e.MessageIDs))
+                return
             if tipo == RECIBO_LIDO_POR_MIM:
                 # lida no celular ou em outro aparelho
                 with self._trava:

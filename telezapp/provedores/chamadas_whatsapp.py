@@ -417,8 +417,22 @@ class _DiagnosticoDoAltoFalante:
         self.leitura = self.retorno = self.escrita = self.referencia = 0.0
         self.maior_escrita = 0.0
         self.pilhas = 0
+        self.lacunas = 0           # vezes que faltou quadro depois de tocar
+        self.maior_lacuna = 0.0    # o maior tempo seguido sem quadro (s)
+        self._sem_quadro_desde = None
+
+    def sem_quadro(self):
+        """A DLL nao entregou quadro nesta leitura (o outro lado calou ou o
+        pacote atrasou ou se perdeu): conta a lacuna e o tamanho dela."""
+        if self._sem_quadro_desde is None and self.quadros:
+            self._sem_quadro_desde = self._agora()
+            self.lacunas += 1
 
     def tocou(self, retorno, escrita):
+        if self._sem_quadro_desde is not None:
+            self.maior_lacuna = max(
+                self.maior_lacuna, self._agora() - self._sem_quadro_desde)
+            self._sem_quadro_desde = None
         self.quadros += 1
         self.retorno += retorno
         self.escrita += escrita
@@ -431,9 +445,11 @@ class _DiagnosticoDoAltoFalante:
         self._inicio = agora
         log.info("alto-falante da chamada %s, %ds: tocou %d quadros; tempo em "
                  "leitura=%.2fs retorno=%.2fs escrita=%.2fs (maior %.0f ms) "
-                 "referencia=%.2fs", self.call_id, PERIODO_DO_DIAGNOSTICO_S,
+                 "referencia=%.2fs; lacunas sem quadro=%d (maior %.0f ms)",
+                 self.call_id, PERIODO_DO_DIAGNOSTICO_S,
                  self.quadros, self.leitura, self.retorno, self.escrita,
-                 self.maior_escrita * 1000, self.referencia)
+                 self.maior_escrita * 1000, self.referencia, self.lacunas,
+                 self.maior_lacuna * 1000)
         if self.quadros < MINIMO_DE_QUADROS_TOCADOS and self.pilhas < 2:
             self.pilhas += 1
             log.warning("alto-falante da chamada %s tocou so %d quadros em "
@@ -442,6 +458,8 @@ class _DiagnosticoDoAltoFalante:
         self.quadros = 0
         self.leitura = self.retorno = self.escrita = self.referencia = 0.0
         self.maior_escrita = 0.0
+        self.lacunas = 0
+        self.maior_lacuna = 0.0
 
 
 def pilhas_das_threads():
@@ -571,6 +589,7 @@ class ChamadasWhatsApp:
         self.espera_audio_s = espera_audio_s
         self.destino_video = None       # f(cid, largura, altura, rgb), da janela
         self.oferta_velha = None        # f(call_id): ja nao esta tocando
+        self.atendida_aqui = None       # f(call_id): atendida/conectada aqui
         self.video = midia_video        # trocavel nos testes
         self.som_pc = midia_som_pc      # trocavel nos testes
         self.ligacoes = {}              # id da conversa -> _Ligacao
@@ -833,6 +852,11 @@ class ChamadasWhatsApp:
         outra pessoa ja estava em chamada)."""
         if lig.chamada.estado == ch.CHAMANDO:
             self._mudar(cid, ch.CONECTANDO)
+        if self.atendida_aqui is not None:
+            try:
+                self.atendida_aqui(lig.call_id)
+            except Exception:
+                log.exception("aviso de chamada atendida")
         self._iniciar_audio(cid, lig)
         self._vigiar_audio(cid, lig)
 
@@ -2378,6 +2402,8 @@ class ChamadasWhatsApp:
                         break
                     if quadro:
                         lig.silencio.quadro()
+                    else:
+                        diag.sem_quadro()
                     try:
                         self._vigiar_silencio(lig)
                     except Exception:   # o aviso nunca derruba o som
